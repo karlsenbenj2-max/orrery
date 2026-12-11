@@ -105,6 +105,7 @@ const D = require('./lib/digest');
     // device binding: same PIN with a different device secret must fail
     const dev = fs.readFileSync(path.join(root, '.device'), 'utf8');
     assert(!dev.includes(require('./lib/device').deviceSecret(root).toString('base64')), 'device secret stored in the clear');
+    assert.strictEqual(fs.readFileSync(path.join(__dirname, 'TERMS.md'), 'utf8').replace(/\r\n/g, '\n'), require('./lib/terms').TERMS_TEXT, 'TERMS.md must match lib/terms.js');
     console.log('ALL TESTS PASSED');
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 })().catch((e) => { console.error(e); process.exit(1); });

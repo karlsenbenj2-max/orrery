@@ -231,3 +231,15 @@ html.desktop:fullscreen #titlebar, html.desktop:fullscreen .rz { display: none !
 html.desktop:fullscreen #app { top: 0; }
 #noteView.system .note-bar::after { content: "built-in guide · read-only"; margin-left: auto; margin-right: 14px; font-size: 11.5px; letter-spacing: .3px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
 .cl-badge { color: #c9b8ff; font-size: 11px; margin-left: 4px; text-shadow: 0 0 8px rgba(157,140,255,.9); flex: none; }
+
+/* First-run terms of use */
+#terms { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; background: radial-gradient(ellipse at center, #10142a 0%, #05060d 75%); }
+#terms[hidden] { display: none; }
+.terms-card { width: min(680px, 94vw); max-height: 88vh; display: flex; flex-direction: column; gap: 14px; padding: 28px; border-radius: 20px; box-shadow: 0 30px 80px rgba(0,0,0,0.6); }
+.terms-text { flex: 1; min-height: 160px; overflow-y: auto; padding: 4px 16px 12px; border-radius: 12px; background: rgba(0,0,0,0.28); font-size: 13.5px; line-height: 1.55; }
+.terms-text h1 { display: none; }
+.terms-text h2 { font-size: 15px; margin: 16px 0 6px; }
+.terms-check { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; cursor: pointer; }
+.terms-check input { margin-top: 3px; }
+html.desktop #terms { top: 36px; }
+#termsAgree:disabled { opacity: 0.4; cursor: not-allowed; filter: grayscale(0.6); }

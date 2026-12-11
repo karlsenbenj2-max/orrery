@@ -679,7 +679,29 @@
   window.addEventListener('focus', () => ($('#shield').hidden = true));
 
   // ---------- boot ----------
+  // First run: the terms of use must be accepted before any vault can be created or opened.
+  async function ensureTerms() {
+    const t = await api('GET', '/api/terms');
+    if (t.accepted) return;
+    $('#lock').hidden = true; $('#app').hidden = true; $('#terms').hidden = false;
+    $('#termsText').innerHTML = MD.render(t.text, { exists: () => true });
+    const check = $('#termsCheck'), agree = $('#termsAgree');
+    check.checked = false; agree.disabled = true;
+    check.onchange = () => (agree.disabled = !check.checked);
+    $('#termsDecline').onclick = () => {
+      if (window.chrome && window.chrome.webview) return window.chrome.webview.postMessage('close');
+      $('#termsErr').textContent = 'You need to agree to use Orrery. You can close this tab.';
+    };
+    await new Promise((resolve) => {
+      agree.onclick = async () => {
+        try { await api('POST', '/api/terms', { agree: true, version: t.version }); $('#terms').hidden = true; resolve(); }
+        catch (e) { $('#termsErr').textContent = e.message; }
+      };
+    });
+  }
+
   (async () => {
+    await ensureTerms();
     if (S.token && S.vault) {
       try { await enterApp(); return; } catch { }
     }

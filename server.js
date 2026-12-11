@@ -10,6 +10,7 @@ const B = require('./lib/bridge');
 const { AutoSummarizer } = require('./lib/autosum');
 const D = require('./lib/digest');
 const C = require('./lib/crypto');
+const { TERMS_VERSION, TERMS_TEXT } = require('./lib/terms');
 
 const ROOT = process.env.ORRERY_HOME || path.join(os.homedir(), 'OrreryVaults');
 const PORT = Number(process.env.ORRERY_PORT || 47823);
@@ -20,6 +21,11 @@ const MCP_CMD = IS_EXE ? `claude mcp add orrery --scope user -- ${q(process.exec
 const CLI_CMD = IS_EXE ? `${q(process.execPath)} cli overview` : `node ${q(path.join(__dirname, 'cli.js'))} overview`;
 const BRIDGE_FILE = path.join(ROOT, '.bridge.json');
 fs.mkdirSync(ROOT, { recursive: true });
+
+// Terms of use: accepted once per PC (per ORRERY_HOME), again whenever TERMS_VERSION goes up.
+const TERMS_FILE = path.join(ROOT, 'terms.json');
+const termsAccepted = () => { try { return JSON.parse(fs.readFileSync(TERMS_FILE, 'utf8')).version >= TERMS_VERSION; } catch { return false; } };
+const needTerms = () => { if (!termsAccepted()) throw err(451, 'Accept the terms of use first'); };
 
 const vaults = new Map();
 const loadVaults = () => { for (const v of Vault.list(ROOT)) if (!vaults.has(v.id)) vaults.set(v.id, v); };
@@ -73,17 +79,26 @@ async function api(req, res, url) {
   if (M !== 'GET' && req.headers.origin && !HOSTS.has(req.headers.origin.replace(/^https?:\/\//, ''))) throw err(403, 'Bad origin');
   if (req.headers['x-orrery'] !== '1') throw err(403, 'Missing header');
 
+  if (p === '/api/terms' && M === 'GET') return send(res, 200, { version: TERMS_VERSION, accepted: termsAccepted(), text: TERMS_TEXT });
+  if (p === '/api/terms' && M === 'POST') {
+    const b = await readBody(req);
+    if (b.agree !== true || b.version !== TERMS_VERSION) throw err(400, 'Terms not accepted');
+    fs.writeFileSync(TERMS_FILE, JSON.stringify({ version: TERMS_VERSION, acceptedAt: new Date().toISOString() }));
+    return send(res, 200, { accepted: true });
+  }
   if (p === '/api/vaults' && M === 'GET') {
     loadVaults();
     return send(res, 200, [...vaults.values()].map((v) => ({ id: v.id, label: v.label, unlocked: v.unlocked, created: v.header.created })));
   }
   if (p === '/api/vaults' && M === 'POST') {
+    needTerms();
     const b = await readBody(req);
     const v = await Vault.create(ROOT, b);
     vaults.set(v.id, v);
     return send(res, 200, { id: v.id });
   }
   if (p === '/api/unlock' && M === 'POST') {
+    needTerms();
     const b = await readBody(req);
     const v = getVault(b.vault);
     const f = failures.get(v.id);

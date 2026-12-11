@@ -53,6 +53,10 @@ If Orrery isn't running when Claude calls it, the MCP server opens it and asks y
 
 Vaults are stored in `%USERPROFILE%\OrreryVaults` (set `ORRERY_HOME` to change it; `ORRERY_PORT` changes the port). Every new vault includes a read-only guide note that explains the app to you and to Claude.
 
+## Terms of use
+
+The first time Orrery runs, it shows its [terms of use](TERMS.md) and won't create or open a vault until you agree. In short: Orrery comes with no warranty; you are responsible for your hardware, your data and backups; and note content you let Claude read is sent to Anthropic under your own agreement with them.
+
 ## Security model
 
 | Layer | What it does |
