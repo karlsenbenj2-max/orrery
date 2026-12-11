@@ -3,16 +3,55 @@
 Local-only, encrypted markdown notes, shown as a living galaxy, with a Claude bridge built to save tokens.
 It has no dependencies (just Node.js), never makes a network request, and only listens on `127.0.0.1`.
 
-## Start
+## Quick start
 
-Double-click `start.cmd`, or:
+**Needs:** Windows 10 or 11 (vault keys are protected with Windows DPAPI). To run from source you also need [Node.js](https://nodejs.org) (tested on Node 24). There are no npm packages to install.
+
+### Option A: download the app
+
+1. Download `Orrery-windows-x64.zip` from the [latest release](../../releases/latest) and unzip it anywhere, for example `Downloads\Orrery`.
+2. Run `Orrery.exe`, create a vault and pick a PIN.
+3. Connect Claude Code (one time):
+
+   ```powershell
+   claude mcp add orrery --scope user -- "C:\path\to\Orrery\orrery-core.exe" mcp
+   ```
+
+The exe files are not code-signed, so Windows SmartScreen or your antivirus may warn about them. If you'd rather not trust a binary, use option B: it runs the same code straight from source.
+
+### Option B: run from source
 
 ```powershell
+git clone https://github.com/karlsenbenj2-max/orrery.git
+cd orrery
 node server.js
 ```
 
-Then open http://127.0.0.1:47823. Vaults are stored in `%USERPROFILE%\OrreryVaults` (set `ORRERY_HOME` to change it).
+It opens http://127.0.0.1:47823 in your browser. Create a vault and pick a PIN. Then connect Claude Code (one time, from the `orrery` folder):
+
+```powershell
+claude mcp add orrery --scope user -- node "$PWD\mcp.js"
+```
+
 Run `node test.js` for the self-test.
+
+### Let Claude in
+
+1. In Orrery, unlock a vault, open **Settings** (Ctrl+,) and turn on *Allow Claude to read*. Turn on writes too if you want Claude to edit notes.
+2. Start a new Claude Code session and ask it something like "list my Orrery vaults".
+3. **Claude desktop app (Chat tab):** add this to `claude_desktop_config.json` (Settings › Developer › Edit Config), then restart the app:
+
+   ```json
+   { "mcpServers": { "orrery": { "command": "C:\\path\\to\\Orrery\\orrery-core.exe", "args": ["mcp"] } } }
+   ```
+
+   From source, use `"command": "node", "args": ["C:\\path\\to\\orrery\\mcp.js"]`.
+
+If Orrery isn't running when Claude calls it, the MCP server opens it and asks you to unlock a vault. Claude never sees your PIN.
+
+### Where things live
+
+Vaults are stored in `%USERPROFILE%\OrreryVaults` (set `ORRERY_HOME` to change it; `ORRERY_PORT` changes the port). Every new vault includes a read-only guide note that explains the app to you and to Claude.
 
 ## Security model
 
@@ -48,16 +87,7 @@ Shortcuts: Ctrl+N new note, Ctrl+D daily note, Ctrl+G galaxy, Ctrl+E switch mode
 
 ## Claude bridge (no API key)
 
-1. Unlock a vault, open **Settings**, and turn on *Allow Claude to read*. Optionally turn on writes too.
-2. Connect Claude Code once:
-
-   ```powershell
-   claude mcp add orrery --scope user -- node "<path-to-this-folder>\mcp.js"
-   ```
-
-   Or skip setup entirely: any Claude session with a shell can run `node cli.js overview`.
-
-The bridge reads a per-run random token from `OrreryVaults\.bridge.json` and talks only to the local app.
+Claude connects through MCP or the CLI (`node cli.js overview`), so no API key is needed. The bridge reads a per-run random token from `OrreryVaults\.bridge.json` and talks only to the local app. With *Auto-summaries* on (Settings), Orrery uses your own Claude Code login (`claude -p`, Haiku) to write short note summaries in the background.
 
 ### Why reading is cheap
 
