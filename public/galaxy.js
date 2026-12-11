@@ -631,7 +631,7 @@
       }
       if (!this.interactive) return;
 
-      // cluster labels: name + "N ideas"
+      // cluster labels: name + "N notes"
       if (near > 0.2 && !this.follow) {
         g.globalAlpha = clamp((near - 0.2) * 3, 0, 1);
         for (const cl of this.clusters) {
@@ -641,7 +641,7 @@
           g.font = `600 11px ${FONT}`; g.fillStyle = 'rgba(250,250,252,0.96)';
           g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.strokeText(cl.name, x, y); g.fillText(cl.name, x, y);
           g.font = `400 8.5px ${FONT}`; g.fillStyle = 'rgba(190,190,196,0.8)';
-          const sub = `${cl.count} idea${cl.count === 1 ? '' : 's'}`;
+          const sub = `${cl.count} note${cl.count === 1 ? "" : "s"}`;
           g.strokeText(sub, x, y + 11); g.fillText(sub, x, y + 11);
         }
         g.globalAlpha = 1;

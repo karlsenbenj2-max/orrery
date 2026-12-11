@@ -20,6 +20,17 @@ const D = require('./lib/digest');
     await v.unlock(PW);
     assert.equal(v.index.topic, 'Quantum Biology');
 
+    // security: an open vault still checks the PIN; weak new PINs are refused; odd ids can't pollute prototypes
+    await assert.rejects(v.unlock('58203918'), /Wrong PIN/);
+    const ep = v.epoch; await v.unlock(PW); assert.equal(v.epoch, ep, 're-unlock must not start a new epoch');
+    await assert.rejects(Vault.create(root, { label: 'weak', pin: '123456' }), /too easy/);
+    await assert.rejects(Vault.create(root, { label: 'weak', pin: '111111' }), /too easy/);
+    await assert.rejects(v.changePin(PW, '121212'), /too easy/);
+    assert.equal(v.meta('__proto__'), null); assert.equal(v.meta('constructor'), null);
+    assert.equal(({}).pinned, undefined);
+    // Claude access is opt-in for new vaults
+    assert.equal(v.index.settings.bridge, false); assert.equal(v.index.settings.autoSum, false);
+
     // built-in guide: present, pinned, read-only, undeletable, self-healing
     const g = v.meta(v.index.guide);
     assert(g && g.system && g.pinned && /read me first/.test(g.title), 'guide missing');

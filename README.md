@@ -1,7 +1,7 @@
 # Orrery
 
 Local-only, encrypted markdown notes, shown as a living galaxy, with a Claude bridge built to save tokens.
-It has no dependencies (just Node.js), never makes a network request, and only listens on `127.0.0.1`.
+It has no dependencies (just Node.js), only listens on `127.0.0.1`, and never sends your notes anywhere itself. Claude features are opt-in per vault and go through your own Claude tools.
 
 ## Quick start
 
@@ -37,7 +37,7 @@ Run `node test.js` for the self-test.
 
 ### Let Claude in
 
-1. In Orrery, unlock a vault, open **Settings** (Ctrl+,) and turn on *Allow Claude to read*. Turn on writes too if you want Claude to edit notes.
+1. In Orrery, unlock a vault, open **Settings** (Ctrl+,) and turn on *Allow Claude to read* (it's off for new vaults). Turn on writes and automatic summaries too if you want them. Each asks you to confirm.
 2. Start a new Claude Code session and ask it something like "list my Orrery vaults".
 3. **Claude desktop app (Chat tab):** add this to `claude_desktop_config.json` (Settings › Developer › Edit Config), then restart the app:
 
@@ -55,21 +55,22 @@ Vaults are stored in `%USERPROFILE%\OrreryVaults` (set `ORRERY_HOME` to change i
 
 ## Terms of use
 
-The first time Orrery runs, it shows its [terms of use](TERMS.md) and won't create or open a vault until you agree. In short: Orrery comes with no warranty; you are responsible for your hardware, your data and backups; and note content you let Claude read is sent to Anthropic under your own agreement with them.
+The first time Orrery runs, it shows its [Terms of Use](TERMS.md). Nobody can create or open a vault until they have scrolled through them, confirmed their age and agreed. In short: Orrery is free and comes with no warranty or liability; you are responsible for your hardware, your data and backups, and everything AI tools do through the Claude bridge; and note content an AI tool reads is sent to its provider (such as Anthropic) under your own agreement with them. Turning on Claude access, Claude writes, automatic summaries or a decrypted export each asks for confirmation first.
 
 ## Security model
 
 | Layer | What it does |
 |---|---|
 | PIN unlock | A 6–12 digit PIN goes through scrypt (N=2¹⁸, ~256 MiB per guess), then is mixed with a per-PC secret protected by Windows DPAPI. Copied vault files can't be brute-forced on another machine or Windows account. Weak PINs (repeats, sequences) are refused |
-| Lockout | After 3 wrong PINs the app makes you wait, doubling each time up to 1 hour. The lockout survives restarts |
+| Sessions | A session key only works for the vault it unlocked with the PIN, ends when that vault locks, and expires when idle. An open vault still checks the PIN on every unlock request |
+| Lockout | After 3 wrong PINs the app makes you wait, doubling each time up to 1 hour. It also covers changing the PIN, only one PIN check runs at a time (so parallel guesses still count), and it survives restarts |
 | Envelope keys | A random 256-bit vault key is wrapped by the PIN key, so changing the PIN doesn't re-encrypt everything |
 | Encryption | AES-256-GCM (authenticated) on every note, the index (titles, tags, links, digests), history snapshots and the activity log. Each blob is bound to its ID (AAD), so swapped or tampered files are rejected |
 | On disk | Only `vault.json` is plaintext: salt, KDF settings, the wrapped key and the vault label you choose. File names are random IDs. `.device` holds the DPAPI-protected PC secret |
 | In memory | Keys exist only while a vault is unlocked. Lock, auto-lock (idle timer) or quitting the server wipes them |
 | Server | Bound to 127.0.0.1 only. Checks Host (DNS-rebinding), Origin and a custom header (CSRF). Uses a session token, a strict CSP with no inline scripts and no third-party code, and an unlock-attempt backoff |
 | Rendering | Markdown is HTML-escaped first, so there's no raw HTML or script injection |
-| Claude | Off by default for each vault. Read-only unless you allow writes. Claude can never delete. A snapshot is taken before every Claude edit. Every Claude action is shown in the encrypted activity log. Claude traffic never keeps a vault awake |
+| Claude | Off for new vaults, and turning it on asks for consent. Vaults not shared with AI are invisible to it. Read-only unless you allow writes. Claude can't trash or delete notes (it can rewrite them). A snapshot is taken before Claude changes a note's text. Note text sent to AI is fenced as data, not instructions. Every Claude action is shown in the encrypted activity log. Claude traffic never keeps a vault awake |
 
 There is **no PIN recovery**. Vaults only open on this PC under this Windows account. Copying `OrreryVaults` protects against disk failure, but not a Windows reinstall: keep an export somewhere safe for that.
 

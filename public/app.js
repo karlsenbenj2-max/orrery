@@ -127,8 +127,20 @@
     onHover: (b, x, y) => showTip(b, x, y),
   });
 
+  // Vaults made by earlier versions could have AI access on without a recorded consent: ask once.
+  async function checkAiConsent() {
+    const s = S.idx.settings;
+    if (!(s.bridge || s.bridgeWrite || s.autoSum) || s.aiConsent) return;
+    const on = [s.bridge && 'AI tools can read it', s.bridgeWrite && 'AI tools can change it', s.autoSum && 'automatic Claude summaries are on'].filter(Boolean).join(', ');
+    const yes = confirm(`This vault was set up by an earlier version of Orrery with AI access turned on (${on}).\n\nWhile on, note text that AI tools read is sent to their provider (such as Anthropic) under your own agreement with them, and you are responsible for what they do (Terms of Use, section 6).\n\nOK keeps these settings. Cancel turns all AI access off for this vault.`);
+    const r = await api('PUT', V('settings'), yes ? { aiConsent: true, bridge: !!s.bridge, bridgeWrite: !!s.bridgeWrite, autoSum: !!s.autoSum } : { aiConsent: false });
+    S.idx.settings = r.settings;
+    toast(yes ? 'AI access kept for this vault' : 'AI access turned off for this vault');
+  }
+
   async function enterApp() {
     await loadIndex();
+    await checkAiConsent().catch(() => { });
     $('#lock').hidden = true; $('#app').hidden = false; lockGalaxy.stop();
     $('#vaultLabel').textContent = S.idx.label;
     showGalaxy();
@@ -434,7 +446,7 @@
     const want = heading.toLowerCase();
     if (S.mode !== 'edit') {
       const el = [...$('#preview').querySelectorAll('h1,h2,h3,h4,h5,h6')].find((x) => x.textContent.toLowerCase() === want);
-      if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.animate([{ background: 'rgba(157,140,255,0.35)' }, { background: 'transparent' }], 1400); }
+      if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.animate([{ background: 'rgba(238,181,106,0.3)' }, { background: 'transparent' }], 1400); }
     }
     if (S.mode !== 'read') {
       const lines = ed.value.split('\n'); let pos = 0;
@@ -514,7 +526,7 @@
     const auto = h('input', { type: 'number', min: 1, max: 240, value: s.autoLockMin || 15 });
     const br = h('input', { type: 'checkbox', class: 'switch' }); br.checked = !!s.bridge;
     const bw = h('input', { type: 'checkbox', class: 'switch' }); bw.checked = !!s.bridgeWrite;
-    const as = h('input', { type: 'checkbox', class: 'switch' }); as.checked = s.autoSum !== false;
+    const as = h('input', { type: 'checkbox', class: 'switch' }); as.checked = s.autoSum === true;
     const asStatus = h('p', { class: 'muted' });
     const showAuto = (i) => {
       if (!i) return;
@@ -525,26 +537,39 @@
     api('GET', V('autosum')).then(showAuto).catch(() => { });
     const shield = h('input', { type: 'checkbox', class: 'switch' }); shield.checked = localStorage.getItem('orrery.shield') === '1';
     const save = async () => {
-      const r = await api('PUT', V('settings'), { topic: topic.value, autoLockMin: +auto.value, bridge: br.checked, bridgeWrite: bw.checked, autoSum: as.checked });
+      const r = await api('PUT', V('settings'), { topic: topic.value, autoLockMin: +auto.value, bridge: br.checked, bridgeWrite: bw.checked, autoSum: as.checked, aiConsent: consented || undefined });
       api('GET', V('autosum')).then(showAuto).catch(() => { });
       S.idx.topic = r.topic; S.idx.settings = r.settings; refreshAll(); toast('Settings saved');
     };
-    for (const el of [topic, auto, br, bw, as]) el.addEventListener('change', save);
+    // Turning on anything that lets AI see or change notes asks for informed consent first (Terms of Use §6).
+    const consent = {
+      br: 'Let AI tools read this vault?\n\nAny AI tool you connect (such as Claude through MCP) will be able to read every note in this vault while it is unlocked. Text it reads is sent to that tool\'s provider (for example Anthropic) under your own agreement with them.\n\nYou are responsible for what connected tools do (Terms of Use, section 6).',
+      bw: 'Let AI tools change this vault?\n\nConnected AI tools will be able to create notes, rewrite or replace whole notes, rename and move them. AI can make mistakes or follow instructions hidden in content it reads. Orrery keeps limited history snapshots, but they are not a backup.\n\nYou are responsible for every change an AI tool makes (Terms of Use, section 6).',
+      as: 'Turn on automatic Claude summaries?\n\nOrrery will run the claude program with your own Claude login and send the text of changed notes to Anthropic to be summarised. This uses your Claude plan allowance or credits.\n\nYou are responsible for this use and any cost (Terms of Use, section 6).',
+    };
+    let consented = false;
+    const ask = (el, key) => el.addEventListener('change', () => {
+      if (el.checked && !confirm(consent[key])) { el.checked = false; return; }
+      if (el.checked) consented = true;
+      save().catch((e) => { el.checked = false; toast(e.message); });
+    });
+    ask(br, 'br'); ask(bw, 'bw'); ask(as, 'as');
+    for (const el of [topic, auto]) el.addEventListener('change', save);
     shield.onchange = () => localStorage.setItem('orrery.shield', shield.checked ? '1' : '0');
     const pinAttrs = { type: 'password', inputmode: 'numeric', maxlength: 12, autocomplete: 'off', class: 'pin-input' };
     const oldPw = h('input', { ...pinAttrs, placeholder: 'Current PIN' });
     const newPw = h('input', { ...pinAttrs, placeholder: 'New PIN (6–12 digits)' });
     for (const i of [oldPw, newPw]) i.addEventListener('input', () => (i.value = i.value.replace(/\D/g, '').slice(0, 12)));
-    const log = await api('GET', V('log'));
+    const log = await api('GET', V('log')), terms = await api('GET', '/api/terms');
     dialog('Settings', [
       h('h3', { text: 'Vault' }),
       h('label', {}, 'Topic (the sun)', topic),
       h('label', {}, 'Auto-lock after idle (minutes)', auto),
       h('label', {}, 'Privacy shield when window loses focus', shield),
       h('h3', { text: 'Claude bridge' }),
-      h('p', { class: 'muted', text: 'Lets Claude (Claude Code / Claude desktop) read this vault through a local-only connection — no API key, nothing leaves this PC except what Claude itself reads into its conversation. Only works while this vault is unlocked.' }),
+      h('p', { class: 'muted', text: 'Lets Claude (Claude Code or the Claude desktop app) work with this vault through a local connection, with no API key. Orrery sends nothing itself, but any note Claude reads is sent to Anthropic as part of your conversation. Off until you turn it on, and only while this vault is unlocked.' }),
       h('label', {}, 'Allow Claude to read this vault', br),
-      h('label', {}, 'Allow Claude to create & edit notes (snapshots are taken first; Claude can never delete)', bw),
+      h('label', {}, 'Allow Claude to create & edit notes (a snapshot is taken first; Claude can rewrite notes but cannot delete them)', bw),
       h('label', {}, 'Auto-summaries: Claude keeps a dense summary of every note, so it reads your vault for far fewer tokens', as),
       h('p', { class: 'muted', text: 'Runs in the background through your Claude Code login (no API key) while this vault is unlocked. Note text is sent to Claude to be summarised, with no tools, and edited notes are re-summarised after they settle. Needs "Allow Claude to read" on.' }),
       asStatus,
@@ -560,11 +585,18 @@
       h('p', { class: 'muted', text: `Encrypted files: ${info.root}. Back up that folder to protect against disk failure — but vaults only open on this PC under this Windows account, so also keep an export somewhere safe if you might reinstall Windows.` }),
       h('div', { class: 'row' },
         h('button', { text: 'Export decrypted markdown…', onclick: exportVault })),
+      h('h3', { text: 'Terms of use' }),
+      h('p', { class: 'muted', text: terms.acceptedAt ? `You accepted version ${terms.accepted} on ${new Date(terms.acceptedAt).toLocaleString()}.` : '' }),
+      h('div', { class: 'row' }, h('button', { text: 'Read the terms', onclick: () => {
+        const art = h('article', { class: 'md terms-text' }); art.innerHTML = MD.render(terms.text, { exists: () => true });
+        dialog('Terms of use', [art]);
+      } })),
       h('h3', { text: 'Activity log (encrypted)' }),
       h('div', { class: 'log' }, ...log.slice(0, 150).map((l) => h('div', { class: l.who === 'claude' ? 'claude' : '', text: `${new Date(l.t).toLocaleString()}  ${l.who.padEnd(6)} ${l.op}  ${l.detail}` }))),
     ]);
   }
   async function exportVault() {
+    if (!confirm('Export this vault as a decrypted, readable file?\n\nThe exported file is NOT encrypted. Anyone who can open it can read all your notes. Keep it somewhere safe (Terms of Use, section 5.5).')) return;
     if (!confirm('This writes ALL notes as plain, unencrypted text to a file in your downloads. Continue?')) return;
     const r = await fetch(V('export'), { headers: { 'x-orrery': '1', 'x-session': S.token } });
     const blob = await r.blob(); const url = URL.createObjectURL(blob);
@@ -726,8 +758,14 @@
     if (t.accepted) return;
     $('#lock').hidden = true; $('#app').hidden = true; $('#terms').hidden = false;
     $('#termsText').innerHTML = MD.render(t.text, { exists: () => true });
-    const check = $('#termsCheck'), agree = $('#termsAgree');
-    check.checked = false; agree.disabled = true;
+    const check = $('#termsCheck'), agree = $('#termsAgree'), box = $('#termsText');
+    check.checked = false; check.disabled = true; agree.disabled = true; box.scrollTop = 0;
+    $('#termsCheckRow').classList.add('locked');
+    // the tick box only unlocks once the whole text has been scrolled through
+    const reached = () => {
+      if (box.scrollTop + box.clientHeight >= box.scrollHeight - 24) { check.disabled = false; $('#termsCheckRow').classList.remove('locked'); box.removeEventListener('scroll', reached); }
+    };
+    box.addEventListener('scroll', reached); requestAnimationFrame(reached);
     check.onchange = () => (agree.disabled = !check.checked);
     $('#termsDecline').onclick = () => {
       if (window.chrome && window.chrome.webview) return window.chrome.webview.postMessage('close');
@@ -735,7 +773,8 @@
     };
     await new Promise((resolve) => {
       agree.onclick = async () => {
-        try { await api('POST', '/api/terms', { agree: true, version: t.version }); $('#terms').hidden = true; resolve(); }
+        if (!check.checked) return;
+        try { await api('POST', '/api/terms', { agree: true, ageConfirmed: true, version: t.version }); $('#terms').hidden = true; resolve(); }
         catch (e) { $('#termsErr').textContent = e.message; }
       };
     });

@@ -13,9 +13,9 @@
 <section id="terms" hidden>
   <div class="terms-card glass" role="dialog" aria-labelledby="termsTitle">
     <div class="brand"><span class="logo"></span><h1 id="termsTitle">Before you start</h1></div>
-    <p class="sub">Please read and agree to Orrery's terms of use.</p>
+    <p class="sub">Please read Orrery's Terms of Use. Scroll to the end to continue.</p>
     <article id="termsText" class="md terms-text" tabindex="0"></article>
-    <label class="terms-check"><input type="checkbox" id="termsCheck"> I have read and agree to these terms, including that I am responsible for any damage to my hardware or loss of data.</label>
+    <label class="terms-check" id="termsCheckRow"><input type="checkbox" id="termsCheck" disabled> <span>I am at least 18 (or the age of majority where I live, if higher), I have read and agree to the Terms of Use, and I accept all the risks they describe — including damage to my hardware, loss or disclosure of my data, and anything Claude or other AI tools do through Orrery.</span></label>
     <div class="row between">
       <button type="button" id="termsDecline">Decline and quit</button>
       <button type="button" class="primary" id="termsAgree" disabled>I agree</button>
@@ -27,7 +27,7 @@
   <canvas id="lockbg"></canvas>
   <div class="lock-card glass">
     <div class="brand"><span class="logo"></span><h1>Orrery</h1></div>
-    <p class="sub">Encrypted notes, mapped as a galaxy. Everything stays on this PC.</p>
+    <p class="sub">Encrypted notes, mapped as a galaxy. Stored only on this PC.</p>
     <div id="vaultList" class="vault-list"></div>
     <form id="unlockForm" class="stack" hidden autocomplete="off">
       <div class="row between"><strong id="unlockLabel"></strong><button type="button" class="link" id="unlockBack">← vaults</button></div>

@@ -142,7 +142,8 @@ class MainForm : Form
         cw.NewWindowRequested += (s, e) => { e.Handled = true; OpenExternal(e.Uri); };
         cw.NavigationStarting += (s, e) =>
         {
-            if (!e.Uri.StartsWith(url)) { e.Cancel = true; OpenExternal(e.Uri); }
+            // compare the parsed origin, not a string prefix (http://127.0.0.1:47823@evil.example would pass that)
+            if (!SameOrigin(e.Uri, url)) { e.Cancel = true; OpenExternal(e.Uri); }
         };
         cw.ContainsFullScreenElementChanged += (s, e) => SetFull(cw.ContainsFullScreenElement);
         // the page's own title bar: window buttons, dragging and edge resizing
@@ -163,6 +164,13 @@ class MainForm : Form
         };
         Resize += (s, e) => SendState();
         cw.Navigate(url);
+    }
+
+    static bool SameOrigin(string a, string b)
+    {
+        Uri x, y;
+        if (!Uri.TryCreate(a, UriKind.Absolute, out x) || !Uri.TryCreate(b, UriKind.Absolute, out y)) return false;
+        return x.Scheme == y.Scheme && string.Equals(x.Host, y.Host, StringComparison.OrdinalIgnoreCase) && x.Port == y.Port && string.IsNullOrEmpty(x.UserInfo);
     }
 
     static void OpenExternal(string uri)

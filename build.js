@@ -69,4 +69,7 @@ const bin = path.join(__dirname, 'app', 'bin');
 fs.copyFileSync(tmpExe, path.join(outDir, 'orrery-core.exe'));
 fs.copyFileSync(path.join(bin, 'OrreryWindow.exe'), path.join(outDir, 'Orrery.exe'));
 for (const f of ['Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll', 'WebView2-LICENSE.txt']) fs.copyFileSync(path.join(bin, f), path.join(outDir, f));
+fs.copyFileSync(path.join(__dirname, 'app', 'licenses', 'NODE-LICENSE.txt'), path.join(outDir, 'NODE-LICENSE.txt')); // orrery-core.exe is built from node.exe
+fs.copyFileSync(path.join(__dirname, 'LICENSE'), path.join(outDir, 'LICENSE.txt'));
+fs.copyFileSync(path.join(__dirname, 'TERMS.md'), path.join(outDir, 'TERMS.md'));
 console.log('Built ' + outDir + ': Orrery.exe + orrery-core.exe (' + (fs.statSync(path.join(outDir, 'orrery-core.exe')).size / 1048576).toFixed(1) + ' MB)');

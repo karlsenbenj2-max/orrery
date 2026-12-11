@@ -13,10 +13,15 @@
       return `<a class="wikilink${exists ? '' : ' missing'}" data-note="${t.trim()}"${h ? ` data-heading="${h.slice(1)}"` : ''}>${alias || t}${h && !alias ? ' › ' + h.slice(1) : ''}</a>`;
     });
     s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a class="ext" href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
-    s = s.replace(/(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu, (_, pre, t) => `${pre}<span class="tag" data-tag="${t.toLowerCase()}">#${t}</span>`);
-    s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_]+)__/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>').replace(/(^|\W)_([^_\s][^_]*)_(?=\W|$)/g, '$1<em>$2</em>');
-    s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>').replace(/==([^=]+)==/g, '<mark>$1</mark>');
+    // Everything after links works on text only, never inside a tag we already built: otherwise a "#tag",
+    // "_" or "*" inside an href or data- attribute could break out of it.
+    const text = (str, fn) => str.split(/(<[^>]*>)/).map((part, i) => (i % 2 ? part : fn(part))).join('');
+    s = text(s, (t0) => t0.replace(/(^|[\s(])#([\p{L}\p{N}_][\p{L}\p{N}_/-]*)/gu, (_, pre, t) => `${pre}\u0001${t}\u0001`));
+    s = text(s, (t0) => t0
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_]+)__/g, '<strong>$1</strong>')
+      .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>').replace(/(^|\W)_([^_\s][^_]*)_(?=\W|$)/g, '$1<em>$2</em>')
+      .replace(/~~([^~]+)~~/g, '<del>$1</del>').replace(/==([^=]+)==/g, '<mark>$1</mark>'));
+    s = s.replace(/\u0001([^\u0001<>]*)\u0001/g, (_, t) => `<span class="tag" data-tag="${t.toLowerCase()}">#${t}</span>`);
     s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
     return s;
   }
