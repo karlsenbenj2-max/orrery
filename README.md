@@ -125,6 +125,12 @@ The icon is a render of the galaxy's own ray-traced black hole, saved as PNGs in
    csc -nologo -optimize -target:winexe -platform:x64 -win32icon:orrery.ico -out:bin/OrreryWindow.exe -r:bin/Microsoft.Web.WebView2.Core.dll -r:bin/Microsoft.Web.WebView2.WinForms.dll -r:System.Windows.Forms.dll -r:System.Drawing.dll OrreryWindow.cs
    ```
 
+   and the small tool the build uses to give `orrery-core.exe` Orrery's icon instead of Node's:
+
+   ```powershell
+   csc -nologo -optimize -platform:x64 -out:bin/SetIcon.exe SetIcon.cs
+   ```
+
 3. Build the app folder (`Orrery.exe` window host + `orrery-core.exe` engine, a Node single-executable app):
 
    ```powershell

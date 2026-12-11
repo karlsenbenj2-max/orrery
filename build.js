@@ -63,6 +63,8 @@ execFileSync(process.execPath, ['--experimental-sea-config', path.join(dist, 'se
 const tmpExe = path.join(dist, 'orrery-core.exe'); // build locally, then copy (AV scanners can lock files mid-write)
 try { fs.unlinkSync(tmpExe); } catch { }
 fs.copyFileSync(process.execPath, tmpExe);
+// swap node.exe's icon for Orrery's, so the engine shows the black hole in Explorer and the taskbar
+execFileSync(path.join(__dirname, 'app', 'bin', 'SetIcon.exe'), [tmpExe, path.join(__dirname, 'app', 'orrery.ico')], { stdio: 'inherit' });
 execFileSync(process.execPath, [postject, tmpExe, 'NODE_SEA_BLOB', blob, '--sentinel-fuse', 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2'], { stdio: 'inherit' });
 fs.mkdirSync(outDir, { recursive: true });
 const bin = path.join(__dirname, 'app', 'bin');
