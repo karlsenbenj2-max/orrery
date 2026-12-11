@@ -1,0 +1,9 @@
+{
+  "name": "orrery",
+  "version": "1.0.0",
+  "description": "Local, encrypted, galaxy-mapped notes with a token-lean Claude bridge. Zero dependencies.",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test.js" },
+  "license": "MIT",
+  "private": true
+}

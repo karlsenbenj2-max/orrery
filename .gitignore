@@ -1,0 +1,11 @@
+# Build output (rebuild with: node build.js)
+dist/
+
+# Compiled host and Microsoft WebView2 SDK binaries (see README: Build the desktop app)
+app/bin/
+
+# Local data, never commit
+OrreryVaults/
+.bridge.json
+*.log
+node_modules/

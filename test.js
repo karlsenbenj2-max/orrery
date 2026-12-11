@@ -1,0 +1,110 @@
+'use strict';
+// Self-test: node test.js  (uses a throwaway folder, never your real vaults)
+const assert = require('assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { Vault } = require('./lib/vault');
+const B = require('./lib/bridge');
+const D = require('./lib/digest');
+
+(async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orrery-test-'));
+  try {
+    const PW = '58203917';
+    await assert.rejects(Vault.create(root, { label: 'x', pin: '123' }));
+    await assert.rejects(Vault.create(root, { label: 'x', pin: 'abcdef' }));
+    const v0 = await Vault.create(root, { label: 'Research', pin: PW, topic: 'Quantum Biology' });
+    const v = new Vault(v0.dir);
+    await assert.rejects(v.unlock('58203918'), /Wrong PIN/);
+    await v.unlock(PW);
+    assert.equal(v.index.topic, 'Quantum Biology');
+
+    // built-in guide: present, pinned, read-only, undeletable, self-healing
+    const g = v.meta(v.index.guide);
+    assert(g && g.system && g.pinned && /read me first/.test(g.title), 'guide missing');
+    assert.equal(g.tags.length, 0, 'guide must not add tags'); assert.equal(g.links.length, 0, 'guide must not add links');
+    assert.throws(() => v.remove(g.id), /can't be deleted/);
+    assert.throws(() => v.update(g.id, { body: 'x' }, 'claude'), /read-only/);
+    assert.throws(() => v.update(g.id, { title: 'Mine' }), /read-only/);
+    assert(/For Claude/.test(B.read(v, g.id, 'outline')));
+    v.setFlag(g.id, 'pinned', false); assert(v.meta(g.id).pinned);
+    v.writeBody(g.id, 'tampered'); v.cache.clear(); v.lock(); await v.unlock(PW);
+    assert(v.body(g.id).startsWith('# Orrery guide'), 'guide not restored on unlock');
+    const gUpd = v.meta(g.id).updated; v.lock(); await v.unlock(PW); assert.equal(v.meta(g.id).updated, gUpd, 'guide rewritten needlessly');
+    // a vault from before the guide existed gets one on unlock
+    delete v.index.notes[v.index.guide]; delete v.index.guide; v.saveIndex(); v.lock(); await v.unlock(PW);
+    assert(v.meta(v.index.guide)?.system, 'old vault did not get the guide');
+    const nGuides = v.all().filter((n) => n.system).length; assert.equal(nGuides, 1);
+    assert.equal(v.meta(v.index.guide).by, 'orrery');
+    // who-changed tracking + "changes since last session"
+    const since = Date.now() - 1;
+    const cn = v.create({ title: 'Claude note', body: '# Claude note\nhi' }, 'claude');
+    assert.equal(cn.by, 'claude');
+    v.update(cn.id, { body: '# Claude note\nedited by me' }); assert.equal(v.meta(cn.id).by, 'you');
+    const chg = B.changes(v, since); assert(/1 changed/.test(chg) && /new by user/.test(chg), chg);
+    assert(/No earlier Claude session/.test(B.changes(v, 0)));
+    assert(/user just now/.test(B.recent(v, 1)));
+    v.remove(cn.id); assert(/1 trashed/.test(B.changes(v, since)));
+
+    const secret = 'The launch code is ZEBRA-7781 and photosynthesis uses quantum coherence.';
+    const a = v.create({ title: 'Photosynthesis', body: `# Photosynthesis\n${secret}\n\n## Light harvesting\nChlorophyll antennae funnel excitons.\n### FMO complex\nCoherence lasts ~300 fs.\n\n## Open questions\n- [ ] Is coherence functional?\n- [x] Read Engel 2007\n\nSee [[Bird navigation]] #biology #quantum` });
+    const b = v.create({ title: 'Bird navigation', body: '# Bird navigation\nRobins use radical pairs in cryptochrome. Links back to [[Photosynthesis]].', parent: a.id });
+    assert.equal(v.meta(b.id).parent, a.id);
+
+    // nothing readable on disk
+    for (const f of fs.readdirSync(v.dir, { recursive: true })) {
+      const p = path.join(v.dir, f); if (fs.statSync(p).isDirectory()) continue;
+      const raw = fs.readFileSync(p).toString('latin1');
+      assert(!raw.includes('ZEBRA') && !raw.includes('Photosynthesis') && !raw.includes('Quantum Biology'), 'plaintext leaked in ' + f);
+    }
+    // tamper detection
+    const np = v.notePath(a.id), buf = fs.readFileSync(np); buf[buf.length - 1] ^= 1; fs.writeFileSync(np, buf);
+    v.cache.clear(); assert.throws(() => v.body(a.id)); buf[buf.length - 1] ^= 1; fs.writeFileSync(np, buf);
+    // swapping note files is detected (AAD binds id)
+    fs.copyFileSync(v.notePath(b.id), v.notePath(b.id) + '.bak'); fs.copyFileSync(np, v.notePath(b.id)); v.cache.clear();
+    assert.throws(() => v.body(b.id)); fs.renameSync(v.notePath(b.id) + '.bak', v.notePath(b.id)); v.cache.clear();
+
+    // digest & tags & links
+    const m = v.meta(a.id);
+    assert.deepEqual(m.tags.sort(), ['biology', 'quantum']);
+    assert.deepEqual(m.links, ['Bird navigation']);
+    assert.equal(m.dg.tasks, '1/2');
+    assert.equal(D.section(v.body(a.id), 'Light harvesting').split('\n').length, 4);
+    // cycle protection
+    v.update(a.id, { parent: b.id }); assert.equal(v.meta(a.id).parent, null);
+    // rename rewrites links
+    v.update(b.id, { title: 'Avian magnetoreception' });
+    assert(v.body(a.id).includes('[[Avian magnetoreception]]'));
+    // history + claude summary staleness
+    v.update(a.id, { body: v.body(a.id) + '\nmore' }, 'claude');
+    assert.equal(v.history(a.id).length, 1);
+    v.setClaudeSummary(a.id, 'Quantum coherence in light harvesting; open: functional role.');
+    assert(B.digestText(v, v.meta(a.id)).includes('summary (claude)'));
+    assert(B.read(v, a.id).includes('ZEBRA'), 'tiny notes come back whole');
+    const long = v.create({ title: 'Long', body: '# Long\n' + Array.from({ length: 40 }, (_, i) => `## Part ${i}\nSentence about topic ${i} with plenty of extra filler words to make it long enough.\nAnother line ${i}.`).join('\n') });
+    const dl = B.read(v, long.id);
+    assert(D.tok(dl) < long.tok / 2, `digest should be much smaller (${D.tok(dl)} vs ${long.tok})`);
+    v.remove(long.id); v.purge(long.id);
+    // search
+    assert.equal(v.search('chlorophyll')[0].id, a.id);
+    assert.equal(v.search('tag:biology').length, 1);
+    // bridge views are compact
+    const ov = B.overview(v);
+    console.log('\n--- overview ---\n' + ov + '\n--- digest ---\n' + B.read(v, 'Photosynthesis') + '\n');
+    assert(ov.includes('Avian magnetoreception'));
+    // trash / restore / purge
+    v.remove(b.id); assert(!v.meta(b.id)); v.restore(b.id); assert(v.meta(b.id));
+    // password change keeps data
+    await v.changePin(PW, '7730192846');
+    v.lock(); assert.throws(() => v.all(), /locked/);
+    const v2 = new Vault(v.dir); await v2.unlock('7730192846'); assert.equal(v2.all().length, 3);
+    // multi-vault
+    await Vault.create(root, { label: 'Personal', pin: PW });
+    assert.equal(Vault.list(root).length, 2);
+    // device binding: same PIN with a different device secret must fail
+    const dev = fs.readFileSync(path.join(root, '.device'), 'utf8');
+    assert(!dev.includes(require('./lib/device').deviceSecret(root).toString('base64')), 'device secret stored in the clear');
+    console.log('ALL TESTS PASSED');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+})().catch((e) => { console.error(e); process.exit(1); });

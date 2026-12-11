@@ -1,0 +1,324 @@
+'use strict';
+// Orrery local server. Binds to 127.0.0.1 only. No external requests, no dependencies.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const crypto = require('crypto');
+const { Vault } = require('./lib/vault');
+const B = require('./lib/bridge');
+const { AutoSummarizer } = require('./lib/autosum');
+const D = require('./lib/digest');
+const C = require('./lib/crypto');
+
+const ROOT = process.env.ORRERY_HOME || path.join(os.homedir(), 'OrreryVaults');
+const PORT = Number(process.env.ORRERY_PORT || 47823);
+const PUB = path.join(__dirname, 'public');
+const IS_EXE = (() => { try { return require('node:sea').isSea(); } catch { return false; } })();
+const q = (s) => '"' + s + '"';
+const MCP_CMD = IS_EXE ? `claude mcp add orrery --scope user -- ${q(process.execPath)} mcp` : `claude mcp add orrery --scope user -- ${q(process.execPath)} ${q(path.join(__dirname, 'mcp.js'))}`;
+const CLI_CMD = IS_EXE ? `${q(process.execPath)} cli overview` : `node ${q(path.join(__dirname, 'cli.js'))} overview`;
+const BRIDGE_FILE = path.join(ROOT, '.bridge.json');
+fs.mkdirSync(ROOT, { recursive: true });
+
+const vaults = new Map();
+const loadVaults = () => { for (const v of Vault.list(ROOT)) if (!vaults.has(v.id)) vaults.set(v.id, v); };
+loadVaults();
+
+const sessions = new Map(); // ui token -> created
+const BRIDGE_TOKEN = crypto.randomBytes(32).toString('base64url');
+// Wrong-PIN lockout, persisted so restarting the app doesn't reset it.
+const LOCKOUT_FILE = path.join(ROOT, '.lockout.json');
+const failures = new Map(Object.entries((() => { try { return JSON.parse(fs.readFileSync(LOCKOUT_FILE, 'utf8')); } catch { return {}; } })()));
+const saveFailures = () => { try { fs.writeFileSync(LOCKOUT_FILE, JSON.stringify(Object.fromEntries(failures))); } catch { } };
+const lockoutMs = (n) => (n < 3 ? 0 : Math.min(3600000, 2 ** (n - 2) * 1000)); // 3rd miss: 2s … 14th+: 1 hour
+
+const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+const SEC_HEADERS = {
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
+  'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store',
+};
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+
+function send(res, status, body, type = 'application/json') {
+  const data = type === 'application/json' ? JSON.stringify(body) : body;
+  res.writeHead(status, { ...SEC_HEADERS, 'Content-Type': type + '; charset=utf-8' });
+  res.end(data);
+}
+const err = (status, message) => Object.assign(new Error(message), { status });
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > 8 * 1024 * 1024) { reject(err(413, 'Too large')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(err(400, 'Bad JSON')); } });
+    req.on('error', reject);
+  });
+}
+
+function getVault(id) {
+  const v = vaults.get(id);
+  if (!v) throw err(404, 'No such vault');
+  return v;
+}
+function unlockedVault(id) { const v = getVault(id); if (!v.unlocked) throw err(423, 'Vault is locked'); return v; }
+const pub = (m) => m && ({ ...m, hist: undefined, nhist: (m.hist || []).length });
+
+// ---------- UI API ----------
+async function api(req, res, url) {
+  const p = url.pathname, M = req.method;
+  // DNS-rebinding / CSRF protection: exact Host, same Origin, custom header.
+  if (M !== 'GET' && req.headers.origin && !HOSTS.has(req.headers.origin.replace(/^https?:\/\//, ''))) throw err(403, 'Bad origin');
+  if (req.headers['x-orrery'] !== '1') throw err(403, 'Missing header');
+
+  if (p === '/api/vaults' && M === 'GET') {
+    loadVaults();
+    return send(res, 200, [...vaults.values()].map((v) => ({ id: v.id, label: v.label, unlocked: v.unlocked, created: v.header.created })));
+  }
+  if (p === '/api/vaults' && M === 'POST') {
+    const b = await readBody(req);
+    const v = await Vault.create(ROOT, b);
+    vaults.set(v.id, v);
+    return send(res, 200, { id: v.id });
+  }
+  if (p === '/api/unlock' && M === 'POST') {
+    const b = await readBody(req);
+    const v = getVault(b.vault);
+    const f = failures.get(v.id);
+    if (f && f.until > Date.now()) throw err(429, `Too many attempts. Wait ${Math.ceil((f.until - Date.now()) / 1000)}s`);
+    try { await v.unlock(b.pin); }
+    catch (e) {
+      const n = (f?.n || 0) + 1;
+      failures.set(v.id, { n, until: Date.now() + lockoutMs(n) }); saveFailures();
+      if (e.status === 400) throw e;
+      const wait = lockoutMs(n);
+      throw err(401, e.message + (wait ? ` — locked for ${wait >= 60000 ? Math.ceil(wait / 60000) + ' min' : Math.ceil(wait / 1000) + 's'}` : ` (${3 - n} tries before a delay)`));
+    }
+    if (failures.delete(v.id)) saveFailures();
+    let token = req.headers['x-session'];
+    if (!token || !sessions.has(token)) { token = crypto.randomBytes(32).toString('base64url'); sessions.set(token, Date.now()); }
+    return send(res, 200, { token });
+  }
+
+  // Everything below needs a session token.
+  const token = req.headers['x-session'];
+  if (!token || ![...sessions.keys()].some((t) => C.safeEqual(t, token))) throw err(401, 'No session');
+
+  if (p === '/api/lock' && M === 'POST') {
+    const b = await readBody(req);
+    if (b.vault === '*') for (const v of vaults.values()) v.lock(); else getVault(b.vault).lock();
+    return send(res, 200, { ok: true });
+  }
+  if (p === '/api/info' && M === 'GET') return send(res, 200, { root: ROOT, mcpCmd: MCP_CMD, cliCmd: CLI_CMD });
+  if (p === '/api/ping' && M === 'POST') {
+    const b = await readBody(req);
+    const v = vaults.get(b.vault);
+    if (v && v.unlocked && b.active) v.touch();
+    return send(res, 200, { unlocked: !!(v && v.unlocked) });
+  }
+
+  const m = /^\/api\/v\/([\w-]+)\/(\w+)(?:\/([\w-]+))?(?:\/([\w-]+))?$/.exec(p);
+  if (!m) throw err(404, 'Not found');
+  const [, vid, what, a1, a2] = m;
+  const v = unlockedVault(vid);
+  v.touch();
+
+  switch (what) {
+    case 'index': if (M === 'GET') return send(res, 200, {
+      label: v.label, topic: v.index.topic, settings: v.index.settings,
+      notes: v.all().map(pub), trash: Object.values(v.index.trash).map((t) => ({ id: t.id, title: t.title, deleted: t.deleted })),
+    }); break;
+    case 'note': {
+      if (M === 'GET' && a1) { const n = v.meta(a1); if (!n) throw err(404, 'No such note'); return send(res, 200, { meta: pub(n), body: v.body(a1), backlinks: v.backlinks(a1).map((b) => ({ id: b.id, title: b.title })), view: B.smart(v, n) }); }
+      if (M === 'POST' && !a1) { const b = await readBody(req); return send(res, 200, pub(v.create(b))); }
+      if (M === 'PUT' && a1) { const b = await readBody(req); return send(res, 200, pub(v.update(a1, b))); }
+      if (M === 'DELETE' && a1) { v.remove(a1); return send(res, 200, { ok: true }); }
+      break;
+    }
+    case 'pin': if (M === 'POST' && a1) { const b = await readBody(req); return send(res, 200, pub(v.setFlag(a1, 'pinned', !!b.pinned))); }
+      if (M === 'POST') { const b = await readBody(req); await v.changePin(b.old, b.new); v.log('you', 'pin', 'changed'); v.saveIndex(); return send(res, 200, { ok: true }); } break;
+    case 'restore': if (M === 'POST' && a1) return send(res, 200, pub(v.restore(a1))); break;
+    case 'purge': if (M === 'DELETE' && a1) { v.purge(a1); return send(res, 200, { ok: true }); } break;
+    case 'search': if (M === 'GET') return send(res, 200, v.search(url.searchParams.get('q') || '', 50)); break;
+    case 'history': if (M === 'GET' && a1) return send(res, 200, v.history(a1, a2)); break;
+    case 'log': if (M === 'GET') return send(res, 200, v.index.log.slice().reverse()); break;
+    case 'autosum': if (M === 'GET') return send(res, 200, autosum.info(v)); if (M === 'POST') { autosum.kick(); return send(res, 200, autosum.info(v)); } break;
+    case 'claudeview': if (M === 'GET') return send(res, 200, { text: B.overview(v) }); break;
+    case 'settings': if (M === 'PUT') {
+      const b = await readBody(req), s = v.index.settings;
+      if (typeof b.topic === 'string' && b.topic.trim()) v.index.topic = b.topic.trim().slice(0, 80);
+      if (typeof b.bridge === 'boolean') s.bridge = b.bridge;
+      if (typeof b.bridgeWrite === 'boolean') s.bridgeWrite = b.bridgeWrite;
+      if (typeof b.autoSum === 'boolean') { s.autoSum = b.autoSum; if (b.autoSum) autosum.kick(); }
+      if (Number.isFinite(b.autoLockMin)) s.autoLockMin = Math.max(1, Math.min(240, Math.round(b.autoLockMin)));
+      v.log('you', 'settings', `bridge=${s.bridge} write=${s.bridgeWrite} autosum=${s.autoSum !== false} autolock=${s.autoLockMin}m`);
+      v.saveIndex();
+      return send(res, 200, { topic: v.index.topic, settings: s });
+    } break;
+    case 'export': if (M === 'GET') {
+      const parts = v.all().map((n) => `<!-- note: ${n.title} -->\n${v.body(n.id)}`);
+      v.log('you', 'export', `${parts.length} notes (decrypted)`); v.saveIndex();
+      res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': 'text/markdown; charset=utf-8', 'Content-Disposition': `attachment; filename="orrery-export.md"` });
+      return res.end(parts.join('\n\n---\n\n'));
+    } break;
+  }
+  throw err(404, 'Not found');
+}
+
+// ---------- Claude bridge ----------
+const WRITE_OPS = new Set(['create', 'update', 'append', 'patch_section', 'set_summary']);
+async function bridge(req, res) {
+  if (req.method !== 'POST') throw err(405, 'POST only');
+  if (req.headers.origin) throw err(403, 'Browsers may not use the bridge');
+  if (!C.safeEqual(req.headers['x-orrery-bridge'] || '', BRIDGE_TOKEN)) throw err(401, 'Bad bridge token');
+  const a = await readBody(req);
+  const text = (t) => send(res, 200, t, 'text/plain');
+
+  const open = [...vaults.values()].filter((v) => v.unlocked && v.index.settings.bridge);
+  if (a.op === 'vaults') {
+    loadVaults();
+    const lines = [...vaults.values()].map((v) => `${v.label} [${v.id}] ${!v.unlocked ? 'locked' : !v.index.settings.bridge ? 'bridge off' : v.index.settings.bridgeWrite ? 'open (read+write)' : 'open (read-only)'}${v.unlocked ? ' · topic: ' + v.index.topic : ''}`);
+    return text(lines.join('\n') || 'No vaults yet.');
+  }
+  let v;
+  if (a.vault) {
+    v = [...vaults.values()].find((x) => x.id === a.vault || x.label.toLowerCase() === String(a.vault).toLowerCase());
+    if (!v) return text(`No vault "${a.vault}".`);
+    if (!v.unlocked) return text(`Vault "${v.label}" is locked. Ask the user to unlock it in Orrery (http://127.0.0.1:${PORT}).`);
+    if (!v.index.settings.bridge) return text(`Claude bridge is off for "${v.label}". The user can enable it in Orrery Settings.`);
+  } else {
+    if (open.length !== 1) return text(open.length ? `Several vaults open: ${open.map((x) => x.label).join(', ')}. Pass vault.` : 'No vault is unlocked with the Claude bridge on. Ask the user to unlock one in Orrery and enable the bridge in Settings.');
+    v = open[0];
+  }
+  if (WRITE_OPS.has(a.op) && !v.index.settings.bridgeWrite) return text(`Vault "${v.label}" is read-only for Claude. The user can allow writes in Settings.`);
+  const need = (ref) => { const n = v.resolve(ref); if (!n) throw err(404, `No note "${ref}"`); return n; };
+  // Claude "sessions": a bridge call after 30 idle minutes starts a new one; orrery_changes reports since the previous one
+  const cs = v.index.claudeSeen ||= { last: 0, since: 0 }, now = Date.now();
+  if (now - cs.last > 30 * 60000) cs.since = cs.last; cs.last = now;
+  let out;
+  switch (a.op) {
+    case 'overview': out = B.overview(v, { depth: a.depth || 9, tag: a.tag, under: a.under }); break;
+    case 'search': out = B.search(v, a.query, a.limit || 12); break;
+    case 'pack': out = B.pack(v, a.query, Math.min(10, a.limit || 5)); break;
+    case 'read': {
+      if (Array.isArray(a.notes) && a.notes.length) { out = a.notes.slice(0, 12).map((r) => B.read(v, r, a.level || 'digest', a.heading)).join('\n\n———\n\n'); break; }
+      if (!a.note) { out = 'Pass note (or notes: [..] to read several at once).'; break; }
+      out = B.read(v, a.note, a.level || 'digest', a.heading);
+      const m = (a.level === 'full') && v.resolve(a.note);
+      if (m && m.tok >= 300 && (!m.claude || m.claude.at < m.updated) && v.index.settings.bridgeWrite)
+        out += `\n\n[orrery: this note has no up-to-date summary. Save one with orrery_set_summary note=${m.id} so later reads cost ~${Math.max(60, Math.round(m.tok / 8))} tok instead of ~${m.tok}.]`;
+      break;
+    }
+    case 'changes': out = B.changes(v, a.since ? Date.parse(a.since) || 0 : cs.since); break;
+    case 'stale': {
+      const all = v.all().filter((n) => n.tok >= 120 && (!n.claude || n.claude.at < n.updated)).sort((x, y) => y.tok - x.tok);
+      const st = autosum.info(v);
+      out = (st && st.on && st.state !== 'signin' && st.state !== 'missing' && st.state !== 'error' ? 'Orrery is writing these summaries automatically in the background; only do it yourself if the user asks.\n' : '')
+        + (all.length ? `${all.length} notes need a summary (biggest first):\n` + all.slice(0, a.limit || 20).map((n) => `${n.id} ${n.title} ~${n.tok} tok${n.claude ? ' (outdated)' : ''}`).join('\n') : 'Every note has an up-to-date summary.');
+      break;
+    }
+    case 'recent': out = B.recent(v, a.limit || 10); break;
+    case 'tags': out = B.tags(v); break;
+    case 'create': { const parent = a.parent ? need(a.parent).id : null; const n = v.create({ title: a.title, body: a.body || '', parent }, 'claude'); out = `created ${n.id} ${n.title}`; break; }
+    case 'update': { const n = need(a.note); const parent = a.parent === undefined ? undefined : (a.parent === '' || a.parent === null ? null : need(a.parent).id); const r = v.update(n.id, { body: a.body, title: a.title, parent }, 'claude'); out = `updated ${r.id} ${r.title}${parent !== undefined ? ' · now orbits ' + (parent ? v.meta(parent).title : 'the centre') : ''}`; break; }
+    case 'append': { const n = need(a.note); const b = v.body(n.id); v.update(n.id, { body: b.replace(/\s*$/, '') + '\n\n' + String(a.text || '') + '\n' }, 'claude'); out = `appended to ${n.title}`; break; }
+    case 'patch_section': { const n = need(a.note); v.update(n.id, { body: D.replaceSection(v.body(n.id), a.heading, String(a.content || '')) }, 'claude'); out = `patched "${a.heading}" in ${n.title}`; break; }
+    case 'set_summary': { const n = need(a.note); v.setClaudeSummary(n.id, a.summary); out = `summary saved for ${n.title}`; break; }
+    default: throw err(400, 'Unknown op ' + a.op);
+  }
+  if (!WRITE_OPS.has(a.op)) { v.log('claude', a.op, a.note || a.query || ''); v.saveIndex(); }
+  return text(out);
+}
+
+// ---------- static ----------
+function serveStatic(res, p) {
+  if (p === '/') p = '/index.html';
+  if (global.__ORRERY_ASSETS) { // inside the .exe: files are embedded
+    const a = global.__ORRERY_ASSETS[p];
+    if (!a) return send(res, 404, 'Not found', 'text/plain');
+    res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': (MIME[path.extname(p)] || 'application/octet-stream') + '; charset=utf-8' });
+    return res.end(a);
+  }
+  const file = path.normalize(path.join(PUB, p));
+  if (!file.startsWith(PUB + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) return send(res, 404, 'Not found', 'text/plain');
+  res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': (MIME[path.extname(file)] || 'application/octet-stream') + '; charset=utf-8' });
+  fs.createReadStream(file).pipe(res);
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    if (!HOSTS.has(req.headers.host || '')) return send(res, 421, 'Bad host', 'text/plain');
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+    if (url.pathname === '/bridge') return await bridge(req, res);
+    if (url.pathname === '/window') { // a second launch of Orrery.exe asks the running one for another window
+      if (req.method !== 'POST' || req.headers.origin || !C.safeEqual(req.headers['x-orrery-bridge'] || '', BRIDGE_TOKEN)) return send(res, 403, 'No', 'text/plain');
+      openWindow(); return send(res, 200, 'ok', 'text/plain');
+    }
+    if (req.method !== 'GET') return send(res, 405, 'Method not allowed', 'text/plain');
+    return serveStatic(res, url.pathname);
+  } catch (e) {
+    const status = e.status || 500;
+    if (status === 500) console.error(e);
+    if (!res.headersSent) send(res, status, req.url === '/bridge' ? 'Error: ' + e.message : { error: e.message }, req.url === '/bridge' ? 'text/plain' : 'application/json');
+  }
+});
+
+// Automatic Claude summaries (lib/autosum.js), through the user's Claude Code login.
+const autosum = new AutoSummarizer(vaults, path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Orrery'));
+
+// Auto-lock idle vaults (UI activity only; Claude bridge traffic never keeps a vault open).
+setInterval(() => {
+  for (const v of vaults.values()) {
+    if (v.unlocked && Date.now() - v.lastActivity > (v.index.settings.autoLockMin || 15) * 60000) v.lock();
+  }
+}, 15000).unref();
+
+function shutdown() { for (const v of vaults.values()) v.lock(); try { fs.unlinkSync(BRIDGE_FILE); } catch { } process.exit(0); }
+process.on('SIGINT', shutdown); process.on('SIGTERM', shutdown);
+
+const URL_ = `http://127.0.0.1:${PORT}`;
+const WANT_UI = (IS_EXE || process.env.ORRERY_OPEN) && !process.env.ORRERY_NO_OPEN;
+const openBrowser = () => require('child_process').spawn('cmd', ['/c', 'start', '', URL_], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+
+// ---------- desktop window ----------
+// Orrery opens in its own native window (Orrery.exe, a small WebView2 app built from app/OrreryWindow.cs). Closing the
+// last window quits Orrery and locks every vault. If WebView2 is missing, it falls back to the browser.
+const APPDATA = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Orrery');
+const windows = new Set(); let browserMode = false;
+// The window program (Orrery.exe) lives next to the engine (orrery-core.exe); in development, in app/bin.
+function windowHost() {
+  const dir = IS_EXE ? path.dirname(process.execPath) : path.join(__dirname, 'app', 'bin');
+  const exe = path.join(dir, IS_EXE ? 'Orrery.exe' : 'OrreryWindow.exe');
+  return fs.existsSync(exe) && path.resolve(exe) !== path.resolve(process.execPath) ? exe : null;
+}
+function openWindow() {
+  if (browserMode) return openBrowser();
+  const exe = windowHost();
+  if (!exe) { browserMode = true; return openBrowser(); }
+  const child = require('child_process').spawn(exe, ['--url', URL_, '--data', APPDATA], { stdio: 'ignore', windowsHide: false });
+  windows.add(child);
+  child.on('error', () => { windows.delete(child); browserMode = true; openBrowser(); });
+  child.on('exit', (code) => {
+    windows.delete(child);
+    if (code === 3) { browserMode = true; return openBrowser(); } // no WebView2 on this PC
+    if (!windows.size && !browserMode) setTimeout(() => { if (!windows.size) shutdown(); }, 800); // last window closed: quit
+  });
+}
+// a second launch while Orrery is running: ask it for another window, then step aside
+function askRunningForWindow() {
+  let cfg; try { cfg = JSON.parse(fs.readFileSync(BRIDGE_FILE, 'utf8')); } catch { return openBrowser(); }
+  const req = http.request({ host: '127.0.0.1', port: cfg.port, path: '/window', method: 'POST', headers: { 'x-orrery-bridge': cfg.token, host: `127.0.0.1:${cfg.port}`, 'content-length': 0 } }, (res) => res.resume());
+  req.on('error', () => openBrowser()); req.end();
+}
+server.on('error', (e) => {
+  if (e.code === 'EADDRINUSE') { console.log('Orrery is already running — opening a window.'); if (WANT_UI) askRunningForWindow(); setTimeout(() => process.exit(0), 1500); }
+  else { console.error(e); process.exit(1); }
+});
+server.listen(PORT, '127.0.0.1', () => {
+  if (WANT_UI) openWindow();
+  fs.writeFileSync(BRIDGE_FILE, JSON.stringify({ port: PORT, token: BRIDGE_TOKEN, pid: process.pid }), { mode: 0o600 });
+  console.log(`Orrery running at ${URL_}  (vaults in ${ROOT})\nClose the Orrery window (or press Ctrl+C here) to stop and lock everything.`);
+});
