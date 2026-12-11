@@ -138,18 +138,21 @@
         let orbit = r + 12 * scale;
         planets.forEach((p) => {
           const pr = (3.4 + Math.min(4, p.moons.length * 0.8)) * scale;
-          const pl = { kind: 'planet', parent: sys, name: p.name, r: pr, orbit: orbit + pr, phase: ((hash(n.id + p.name) % 1000) / 1000) * TAU, moons: [] };
+          const hp = hash(n.id + p.name), jit = (((hp >>> 12) % 1000) / 1000 - 0.5); // per-planet tilt and spacing, so orbits are not perfectly nested
+          const pl = { kind: 'planet', parent: sys, name: p.name, r: pr, orbit: orbit + pr + jit * 3 * scale, phase: ((hp % 1000) / 1000) * TAU, moons: [],
+            tilt: ((((hp >>> 3) % 1000) / 1000) - 0.5) * 0.5, inc: 0 };
           pl.w = TAU / period(pl.orbit, 9);
           p.moons.forEach((mn, q) => {
             const mo = { kind: 'moon', parent: pl, name: mn, r: 1.5 * scale + 0.5, orbit: pr + 3.5 * scale + q * 3 * scale, phase: q * 2.1 };
             mo.w = TAU / period(mo.orbit * 3, 6);
             pl.moons.push(mo);
           });
-          orbit += pr * 2 + (p.moons.length ? 4 + p.moons.length * 3 : 5) * scale + 4 * scale;
+          orbit += pr * 2 + (p.moons.length ? 4 + p.moons.length * 3 : 5) * scale + (3 + 3 * (jit + 0.5)) * scale;
           sys.planets.push(pl);
         });
         sys.own = orbit;
         sys.children = (kids.get(n.id) || []).map((c) => build(c, depth + 1));
+        for (const c of sys.children) c.up = sys;
         sys.ext = this.ring(sys.children, sys.own + 18 * scale, 14 * scale);
         return sys;
       };
@@ -173,7 +176,8 @@
       // the web: real [[links]] plus constellation threads to each note's nearest cluster-mates
       const seen = new Set(), edges = [];
       const addE = (A, B) => { if (!A || !B || A === B) return; const k = A.note.id < B.note.id ? A.note.id + B.note.id : B.note.id + A.note.id; if (!seen.has(k)) { seen.add(k); edges.push([A, B]); } };
-      for (const [A, B] of this.links) addE(A, B);
+      // a link from a note to its own child is already shown by the child orbiting it: no straight spoke
+      for (const [A, B] of this.links) if (A && B && A.up !== B && B.up !== A) addE(A, B);
       for (const cl of this.clusters) {
         const m = cl.members, cand = m.length > 700 ? m.filter((_, i) => i % Math.ceil(m.length / 700) === 0) : m;
         for (const a of m) {
@@ -229,19 +233,25 @@
       return Rc;
     }
 
-    // Sub-systems orbit their parent star on rings.
+    // Sub-systems orbit their parent star in a loose, uneven swarm rather than tidy rings: each child
+    // gets its own distance, angle and tilt (sunflower spacing keeps them from overlapping, then
+    // per-note jitter breaks the pattern), and turns at its own Keplerian speed, so the shape keeps
+    // shearing and never settles into a perfect wheel however many children a note has.
     ring(items, start, gap) {
-      let r = start, i = 0, ringN = 0;
-      while (i < items.length) {
-        let maxExt = items[i].ext, ringR = r + maxExt;
-        const cap = Math.max(1, Math.floor((TAU * ringR) / (2 * maxExt + gap)));
-        const batch = items.slice(i, i + cap);
-        maxExt = 0; for (const b of batch) if (b.ext > maxExt) maxExt = b.ext;
-        ringR = r + maxExt;
-        batch.forEach((b, k) => { b.orbit = ringR; b.phase = ringN * 0.9 + (k / batch.length) * TAU; b.w = TAU / period(ringR, 12); });
-        i += batch.length; r = ringR + maxExt + gap; ringN++;
-      }
-      return r;
+      if (!items.length) return start;
+      let maxExt = 0; for (const b of items) if (b.ext > maxExt) maxExt = b.ext;
+      const d = 2 * maxExt + gap, A = d * d * 1.3, r0 = start + maxExt;
+      let rMax = r0;
+      items.forEach((b, k) => {
+        const R = rand(hash(b.note.id) ^ 0x5bd1e995);
+        const base = Math.sqrt(r0 * r0 + ((k + 0.5) * A) / Math.PI);
+        b.orbit = Math.max(r0, base + (R() - 0.5) * d * 0.55);
+        b.phase = k * 2.39996 + (R() - 0.5) * 0.9; // golden angle, jittered
+        b.tilt = gauss(R) * 0.28;
+        b.w = (TAU / period(b.orbit, 12)) * (0.85 + R() * 0.3);
+        if (b.orbit > rMax) rMax = b.orbit;
+      });
+      return rMax + maxExt + gap;
     }
 
     // Long faint arcs sweeping around far outside the cloud, each led by a bright head.
@@ -355,11 +365,12 @@
         out.x = cx + ca * R; out.y = cy + sa * R * Math.sin(inc); out.z = cz + sa * R * Math.cos(inc);
       };
       const sys = (s, P) => {
-        if (P) { s.pinc = P.inc * 0.6; local(P.x, P.y, P.z, s.orbit, s.phase + s.w * t, s.pinc, s); s.cx = P.x; s.cy = P.y; s.cz = P.z; }
+        if (P) { s.pinc = P.inc * 0.6 + (s.tilt || 0); local(P.x, P.y, P.z, s.orbit, s.phase + s.w * t, s.pinc, s); s.cx = P.x; s.cy = P.y; s.cz = P.z; }
         else { const a = s.phase + this.G; s.x = Math.cos(a) * s.orbit; s.z = Math.sin(a) * s.orbit; s.y = s.y0; }
         for (const p of s.planets) {
-          local(s.x, s.y, s.z, p.orbit, p.phase + p.w * t, s.inc, p);
-          for (const m of p.moons) local(p.x, p.y, p.z, m.orbit, m.phase + m.w * t, s.inc + 0.4, m);
+          p.inc = s.inc + p.tilt;
+          local(s.x, s.y, s.z, p.orbit, p.phase + p.w * t, p.inc, p);
+          for (const m of p.moons) local(p.x, p.y, p.z, m.orbit, m.phase + m.w * t, p.inc + 0.4, m);
         }
         for (const c of s.children) sys(c, s);
       };
@@ -546,14 +557,16 @@
       for (const b of this.bodies) {
         if (rings > 300) break;
         let f = 0;
-        if (b.kind === 'planet' && b.vis && dimOf(b) === 1) f = smooth(22, 60, b.orbit * b.ss);
-        else if (b.kind === 'star' && b.depth > 0 && b.ss > 0 && dimOf(b) === 1) f = smooth(26, 70, b.orbit * b.ss);
+        if (b.kind === 'planet' && b.vis && dimOf(b) === 1 && (b.parent.planets.length <= 5 || b.parent === sStar || b.parent === hStar)) f = smooth(22, 60, b.orbit * b.ss);
+        // a child's orbit is drawn only in small families (or for the selected note); in big ones the
+        // overlapping circles would read as a target, which is exactly the over-tidy look to avoid
+        else if (b.kind === 'star' && b.depth > 0 && b.ss > 0 && dimOf(b) === 1 && (b.up.children.length <= 4 || b.note.id === sel)) f = smooth(26, 70, b.orbit * b.ss);
         if (f > 0.05) { buckets[Math.min(3, f * 4 | 0)].push(b); rings++; }
       }
       buckets.forEach((L, i) => {
         if (!L.length) return;
         g.beginPath();
-        for (const b of L) b.kind === 'planet' ? ringPath(b.parent.x, b.parent.y, b.parent.z, b.orbit, b.parent.inc) : ringPath(b.cx, b.cy, b.cz, b.orbit, b.pinc || 0);
+        for (const b of L) b.kind === 'planet' ? ringPath(b.parent.x, b.parent.y, b.parent.z, b.orbit, b.inc) : ringPath(b.cx, b.cy, b.cz, b.orbit, b.pinc || 0);
         g.strokeStyle = `rgba(255,255,255,${0.08 * (i + 1) / 4})`; g.lineWidth = 0.8; g.stroke();
       });
 
