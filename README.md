@@ -116,6 +116,8 @@ Write operations include `patch_section` (rewrite one section) and `append`, so 
 
 The repo holds source only; `dist/` and `app/bin/` are not committed.
 
+The icon is a render of the galaxy's own ray-traced black hole, saved as PNGs in `app/icon/`. If you change them, run `node app/make-icon.js` to rebuild `app/orrery.ico`, `public/logo.svg` and `public/icon.svg`.
+
 1. Put the WebView2 SDK files in `app/bin/` (from the `Microsoft.Web.WebView2` NuGet package): `Microsoft.Web.WebView2.Core.dll`, `Microsoft.Web.WebView2.WinForms.dll` and `WebView2Loader.dll` (x64).
 2. Compile the window host with the .NET Framework compiler, from `app/`:
 

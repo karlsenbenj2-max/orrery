@@ -35,7 +35,7 @@ h1, h2, h3 { margin: 0; }
 .lock-card { position: relative; width: min(420px, 92vw); padding: 28px; border-radius: 20px; box-shadow: 0 30px 80px rgba(0,0,0,0.6); }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand h1 { font-size: 28px; letter-spacing: .5px; background: linear-gradient(90deg, #fff4e2, #f6cf94, #e9a55a); -webkit-background-clip: text; background-clip: text; color: transparent; }
-.logo { width: 38px; height: 38px; flex: none; background: url(logo.svg) center / contain no-repeat; filter: drop-shadow(0 0 10px rgba(238,181,106,0.35)); }
+.logo { width: 48px; height: 48px; margin: -5px -4px -5px -6px; flex: none; background: url(logo.svg) center / contain no-repeat; filter: drop-shadow(0 0 10px rgba(238,181,106,0.35)); }
 .sub { color: var(--muted); margin: 8px 0 18px; }
 .vault-list { display: flex; flex-direction: column; gap: 8px; }
 .vault-item { display: flex; justify-content: space-between; align-items: center; text-align: left; padding: 12px 14px; border-radius: 12px; }
@@ -53,7 +53,7 @@ h1, h2, h3 { margin: 0; }
 #left { padding: 12px; gap: 10px; }
 .vault-head { display: flex; justify-content: space-between; align-items: center; }
 .vault-name { display: flex; align-items: center; gap: 8px; background: none; border: none; font-weight: 600; font-size: 15px; padding: 4px; }
-.vault-name .dot { width: 18px; height: 18px; flex: none; background: url(logo.svg) center / contain no-repeat; }
+.vault-name .dot { width: 24px; height: 24px; margin: -3px -2px -3px -4px; flex: none; background: url(logo.svg) center / contain no-repeat; }
 .actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .actions button { font-size: 12.5px; padding: 6px 4px; }
 #search { width: 100%; }
@@ -204,7 +204,7 @@ html.desktop #titlebar {
 html.desktop:has(#app:not([hidden])) #titlebar { background: #09090c; border-bottom-color: var(--line); }
 html.desktop #app { top: 36px; }
 .tb-left { display: flex; align-items: center; gap: 9px; padding-left: 14px; min-width: 0; color: var(--muted); font-size: 12.5px; }
-.tb-logo { width: 18px; height: 18px; flex: none; background: url(logo.svg) center / contain no-repeat; }
+.tb-logo { width: 24px; height: 24px; margin: -3px -2px -3px -4px; flex: none; background: url(logo.svg) center / contain no-repeat; }
 .tb-name { font-weight: 600; letter-spacing: .3px; background: linear-gradient(90deg, #fff4e2, #f6cf94, #e9a55a); -webkit-background-clip: text; background-clip: text; color: transparent; }
 html.desktop:not(:has(#app:not([hidden]))) .tb-left { visibility: hidden; } /* the lock card has its own brand */
 .tb-crumb { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
