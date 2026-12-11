@@ -1,5 +1,7 @@
 # Orrery
 
+<video src="https://github.com/karlsenbenj2-max/orrery/raw/main/docs/orrery-ad.mp4" poster="docs/orrery-ad-poster.jpg" controls muted autoplay loop playsinline width="100%"></video>
+
 Local-only, encrypted markdown notes, shown as a living galaxy, with a Claude bridge built to save tokens.
 It has no dependencies (just Node.js), only listens on `127.0.0.1`, and never sends your notes anywhere itself. Claude features are opt-in per vault and go through your own Claude tools.
 

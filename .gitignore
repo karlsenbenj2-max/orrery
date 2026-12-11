@@ -9,3 +9,4 @@ OrreryVaults/
 .bridge.json
 *.log
 node_modules/
+/orrery-ad.mp4
