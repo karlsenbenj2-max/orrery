@@ -138,11 +138,14 @@ async function api(req, res, url) {
   if (!m) throw err(404, 'Not found');
   const [, vid, what, a1, a2] = m;
   const v = unlockedVault(vid);
+  // cheap change check the open window polls every couple of seconds; it must not count as activity,
+  // or the vault would never auto-lock
+  if (what === 'rev' && M === 'GET') return send(res, 200, { rev: v.rev || 0 });
   v.touch();
 
   switch (what) {
     case 'index': if (M === 'GET') return send(res, 200, {
-      label: v.label, topic: v.index.topic, settings: v.index.settings,
+      rev: v.rev || 0, label: v.label, topic: v.index.topic, settings: v.index.settings,
       notes: v.all().map(pub), trash: Object.values(v.index.trash).map((t) => ({ id: t.id, title: t.title, deleted: t.deleted })),
     }); break;
     case 'note': {

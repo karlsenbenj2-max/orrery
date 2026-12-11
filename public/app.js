@@ -666,6 +666,47 @@
     refreshAll(); toast(`Imported and encrypted ${n} file(s)`);
   });
 
+  // ---------- live updates ----------
+  // Claude (or the auto-summariser) can change the vault while it's open. Every couple of seconds the window
+  // checks a change counter; when it moves, the index is reloaded and only what really changed is redrawn:
+  // new notes form as stars in the galaxy, new sections as planets.
+  let liveBusy = false;
+  const sig = (n) => [n.updated, n.title, n.parent || '', n.tok, (n.tags || []).join(), n.pinned ? 1 : 0, n.claude ? n.claude.at : 0].join('|');
+  async function liveCheck() {
+    if (liveBusy || $('#app').hidden || !S.vault || !S.idx || document.hidden) return;
+    liveBusy = true;
+    try {
+      const { rev } = await api('GET', V('rev'));
+      if (rev === S.idx.rev) return;
+      const idx = await api('GET', V('index'));
+      const before = S.notes, added = [], changed = [];
+      for (const n of idx.notes) { const o = before.get(n.id); if (!o) added.push(n); else if (sig(o) !== sig(n)) changed.push(n); }
+      const removed = [...before.keys()].filter((id) => !idx.notes.some((n) => n.id === id));
+      S.idx = idx;
+      if (!added.length && !changed.length && !removed.length) return;
+      S.notes = new Map(idx.notes.map((n) => [n.id, n]));
+      refreshAll();
+      const fromClaude = [...added, ...changed].filter((n) => n.by === 'claude');
+      if (added.length) toast(added.length === 1 ? `New note: ${added[0].title}` : `${added.length} new notes`);
+      else if (fromClaude.length) toast(fromClaude.length === 1 ? `Claude updated ${fromClaude[0].title}` : `Claude updated ${fromClaude.length} notes`);
+      // the note on screen changed underneath us: reload it unless you're in the middle of typing
+      const cur = S.cur && changed.find((n) => n.id === S.cur);
+      if (cur && !$('#noteView').hidden && before.get(S.cur).updated !== cur.updated) {
+        if (!S.dirty && !saving) {
+          const E = $('#editor'), focused = document.activeElement === E;
+          const ed = E.scrollTop, pv = $('#preview').scrollTop, s0 = E.selectionStart, s1 = E.selectionEnd;
+          await openNote(S.cur);
+          E.scrollTop = ed; $('#preview').scrollTop = pv;
+          if (focused) { E.focus(); E.setSelectionRange(s0, s1); }
+          if (!fromClaude.length) toast('Note updated');
+        } else toast('This note was also changed outside this window while you were typing. Your version will save over it.', 6000);
+      }
+      if (S.cur && removed.includes(S.cur)) showGalaxy();
+    } catch { } finally { liveBusy = false; }
+  }
+  setInterval(liveCheck, 2000);
+  document.addEventListener('visibilitychange', liveCheck);
+
   // activity + auto-lock sync + privacy shield
   let active = false;
   for (const ev of ['keydown', 'pointerdown', 'wheel']) document.addEventListener(ev, () => (active = true), { passive: true });

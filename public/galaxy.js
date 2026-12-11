@@ -11,6 +11,8 @@
   const period = (orbit, k) => Math.max(4, k * Math.pow(orbit / 30, 1.2));
   const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
   const FONT = 'Inter, Segoe UI, sans-serif';
+  const IGNITE = 0.62; // share of a star's formation spent gathering dust before it lights up
+  const easeOutBack = (t) => 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2;
   const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
   const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   // tileable (in x) value noise + fractal sum
@@ -25,6 +27,7 @@
     return (x, y, px, oct = 5) => { let s = 0, amp = 0.5, f = 1, norm = 0; for (let o = 0; o < oct; o++) { s += n(x * f, y * f, px * f) * amp; norm += amp; amp *= 0.5; f *= 2; } return s / norm; };
   };
 
+  const STAR_FORM = 3200, PLANET_FORM = 1600, GLIDE = 1400; // ms
   const colorOf = () => '236,238,244'; // monochrome universe
   const GALAXY_PERIOD = 260, MAX_LABELS = 90, MAX_CLUSTERS = 8;
 
@@ -101,6 +104,14 @@
     // ---------- model ----------
     setData({ topic, notes }) {
       const keepFollow = this.follow?.note?.id;
+      // live updates: remember what was already in the sky, so new notes and sections can form in place
+      // and stars that move because the layout changed glide to their new spot instead of jumping
+      const oldPos = new Map(), oldBodies = new Set();
+      if (this.root) for (const b of this.bodies) {
+        const key = b.kind === 'star' ? b.note.id : b.kind === 'planet' ? b.parent.note.id + '\u0000' + b.name : null;
+        if (key) oldBodies.add(key);
+        if (b.kind === 'star' && Number.isFinite(b.x)) oldPos.set(key, [b.x, b.y, b.z]);
+      }
       const byId = new Map(notes.map((n) => [n.id, n]));
       const kids = new Map();
       for (const n of notes) { const p = n.parent && byId.has(n.parent) ? n.parent : ''; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(n); }
@@ -153,6 +164,7 @@
       this.stars = this.bodies.filter((b) => b.kind === 'star');
       this.byNote = new Map(this.stars.map((b) => [b.note.id, b]));
       const titleIdx = new Map(notes.map((n) => [n.title.toLowerCase(), n.id]));
+      this.markBirths(oldBodies, oldPos);
       this.links = [];
       for (const n of notes) for (const l of n.links || []) {
         const tid = titleIdx.get(l.toLowerCase());
@@ -352,6 +364,16 @@
         for (const c of s.children) sys(c, s);
       };
       if (this.root) for (const s of this.root.roots) sys(s, null);
+      // stars pushed aside by a newly formed one glide to their new place (offset eases to zero)
+      const now = performance.now();
+      for (const b of this.bodies) {
+        const s = b.kind === 'star' ? b : b.kind === 'planet' ? b.parent : b.parent.parent;
+        if (!s.off) continue;
+        const e = 1 - (now - s.offT) / GLIDE;
+        if (e <= 0) { if (b === s) s.off = null; continue; }
+        const k = e * e * (3 - 2 * e);
+        b.x += s.off[0] * k; b.y += s.off[1] * k; b.z += s.off[2] * k;
+      }
     }
 
     // ---------- camera ----------
@@ -398,6 +420,40 @@
       this.basis();
       this.draw(now / 1000);
       requestAnimationFrame(this.loop);
+    }
+
+    // New stars condense out of swirling dust and ignite; new sections form as planets after them.
+    // Nothing animates on the first load or when a different vault is shown (most of the sky is new).
+    markBirths(oldBodies, oldPos) {
+      const now = performance.now();
+      const kept = this.stars.filter((s) => oldBodies.has(s.note.id)).length;
+      if (!oldBodies.size || kept < this.stars.length / 2) return;
+      this.place();
+      let lane = 0;
+      for (const s of this.stars) {
+        const isNew = !oldBodies.has(s.note.id);
+        if (isNew) s.bornIn = lane++ * 450; // several at once form one after another
+        else {
+          const o = oldPos.get(s.note.id);
+          if (o && Math.hypot(o[0] - s.x, o[1] - s.y, o[2] - s.z) > 0.5) { s.off = [o[0] - s.x, o[1] - s.y, o[2] - s.z]; s.offT = now; }
+        }
+        let k = 0;
+        for (const p of s.planets) {
+          if (isNew || !oldBodies.has(s.note.id + '\u0000' + p.name)) {
+            p.bornIn = (isNew ? s.bornIn + STAR_FORM * 0.7 : 0) + k++ * 280;
+            p.moons.forEach((m, q) => (m.bornIn = p.bornIn + PLANET_FORM * 0.6 + q * 220));
+          }
+        }
+      }
+    }
+    // 0 -> 1 over a body's formation (1 for anything that was already there)
+    // (the clock starts on the first frame drawn, so notes added while the galaxy is hidden form when you come back to it)
+    formed(b, now) {
+      if (b.bornIn != null) { b.born = now + b.bornIn; b.bornIn = null; }
+      if (!b.born) return 1;
+      const f = (now - b.born) / (b.kind === 'star' ? STAR_FORM : PLANET_FORM);
+      if (f >= 1) { b.born = 0; return 1; }
+      return f;
     }
 
     starOf(b) { return b.kind === 'star' ? b : b.kind === 'planet' ? b.parent : b.parent.parent; }
@@ -503,15 +559,26 @@
 
       // bodies and the black hole, far → near, so the hole's shadow hides what is behind it
       const order = [];
-      for (const b of this.bodies) if (b.vis && (b.kind === 'star' || b.r * b.ss >= 0.9)) order.push(b);
+      const nowMs = performance.now();
+      for (const b of this.bodies) {
+        b.fm = this.formed(b, nowMs);
+        if (b.kind !== 'star' && (b.fm <= 0 || (b.kind === 'moon' && b.parent.fm < 1))) continue; // not formed yet
+        if (b.vis && (b.kind === 'star' || b.r * b.ss >= 0.9 || b.fm < 1)) order.push(b);
+      }
       if (hole) order.push(hole);
       order.sort((a, b) => b.sz - a.sz);
       const spr = this.starSprite(), dens = clamp(Math.sqrt(450 / (this.stars.length + 1)), 0.4, 1);
       for (const b of order) {
         if (b.kind === 'hole') { this.drawHole(g, b, time); continue; }
-        const r = b.r * b.ss, a = dimOf(b);
+        let r = b.r * b.ss; const a = dimOf(b);
+        if (b.fm < 1) {
+          this.drawForming(g, b, r, a, time);
+          if (b.kind === 'star') { if (b.fm < IGNITE) continue; }
+          else r *= easeOutBack(clamp(b.fm / 0.75, 0, 1));
+        }
         if (b.kind === 'star') {
-          const br = b.bright * a * (r > 8 ? 1 : dens), core = clamp(r * 0.13, 0.65, 3.2), glow = core * 7.5;
+          const ign = b.fm < 1 ? smooth(IGNITE, 1, b.fm) : 1, flash = b.fm < 1 ? Math.max(0, 1 - Math.abs(b.fm - IGNITE - 0.04) * 14) : 0;
+          const br = b.bright * a * (r > 8 ? 1 : dens) * (0.35 + 0.65 * ign) * (1 + 1.6 * flash), core = clamp(r * 0.13, 0.65, 3.2), glow = core * 7.5;
           g.globalCompositeOperation = 'lighter'; g.globalAlpha = Math.min(1, br * 0.95);
           g.drawImage(spr, b.sx - glow / 2, b.sy - glow / 2, glow, glow);
           if (r > 14 || (b.pinned && r > 4)) { // a few bright ones sparkle
@@ -1049,6 +1116,44 @@
       const B = this.B; let lx = -b.x, ly = -b.y, lz = -b.z; const ll = Math.hypot(lx, ly, lz) || 1; lx /= ll; ly /= ll; lz /= ll;
       return [lx * B.rx + lz * B.rz, -(lx * B.ux + ly * B.uy + lz * B.uz), -(lx * B.fx + ly * B.fy + lz * B.fz)];
     }
+    // Dust spiralling in and condensing. Stars: a wide swirl that collapses, then ignites with a flash
+    // and a ring of light. Planets and moons: a small knot of dust gathering on their orbit.
+    drawForming(g, b, r, a, time) {
+      const f = b.fm, star = b.kind === 'star';
+      const col = star ? b.col : '210,214,224';
+      const N = star ? 48 : 16, gather = star ? clamp(f / IGNITE, 0, 1) : clamp(f / 0.7, 0, 1);
+      const R0 = star ? Math.max(34, r * 3.2 + 26) : Math.max(10, r * 4 + 8);
+      const reach = (1 - gather) ** 1.6, fadeOut = star ? 1 - smooth(IGNITE, IGNITE + 0.2, f) : 1 - smooth(0.6, 1, f);
+      g.globalCompositeOperation = 'lighter';
+      const seed = hash(star ? b.note.id : b.name || '');
+      if (fadeOut > 0.01) for (let i = 0; i < N; i++) {
+        const u = ((seed >>> (i % 24)) % 997) / 997, ring = 0.35 + 0.65 * ((i * 0.618 + u) % 1);
+        const ang = i * 2.39996 + time * (star ? 0.9 : 1.6) / (0.3 + ring) + gather * 7;
+        const rr = R0 * ring * (0.06 + reach);
+        const x = b.sx + Math.cos(ang) * rr, y = b.sy + Math.sin(ang) * rr * 0.55; // a flattened disc
+        g.globalAlpha = a * fadeOut * (0.25 + 0.75 * gather) * (0.45 + 0.55 * u);
+        g.fillStyle = `rgb(${col})`;
+        const d = star ? 1.1 + u * 0.9 : 0.8 + u * 0.6;
+        g.fillRect(x - d / 2, y - d / 2, d, d);
+      }
+      if (star) {
+        // protostar glow building up in the middle of the cloud
+        const glow = (8 + r * 1.4) * (0.4 + gather);
+        g.globalAlpha = a * 0.55 * gather * fadeOut;
+        g.drawImage(this.starSprite(), b.sx - glow / 2, b.sy - glow / 2, glow, glow);
+        // ignition: a ring of light racing outwards
+        const k = clamp((f - IGNITE) / (1 - IGNITE), 0, 1);
+        if (k > 0 && k < 1) {
+          g.globalCompositeOperation = 'source-over';
+          g.globalAlpha = a * (1 - k) ** 2 * 0.9;
+          g.strokeStyle = `rgb(${col})`; g.lineWidth = 1.4 * (1 - k) + 0.3;
+          const R = 4 + k * R0 * 2.2;
+          g.beginPath(); g.ellipse(b.sx, b.sy, R, R * 0.62, 0, 0, TAU); g.stroke();
+        }
+      }
+      g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+    }
+
     drawPlanet(g, b, pr, hov) {
       const S = this.surface(b);
       if (!S) return false;
