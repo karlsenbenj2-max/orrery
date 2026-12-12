@@ -1226,8 +1226,20 @@
               gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GL.tex);
             }
             const rsW = this.holeR / 2.598; // shadow radius = 3√3/2 Schwarzschild radii
-            gl.uniform3f(U.cam, B.px / rsW, B.py / rsW, B.pz / rsW);
-            gl.uniform3f(U.rgt, B.rx, 0, B.rz); gl.uniform3f(U.upv, B.ux, B.uy, B.uz); gl.uniform3f(U.fwd, B.fx, B.fy, B.fz);
+            // Never let the disc go fully edge-on: seen exactly side-on it is a hairline and the glow vanishes.
+            // The camera's whole frame is turned about its own horizontal axis so the disc always shows at
+            // least ~11° of tilt (a soft minimum: e' = √(e² + m²)). The hole is round, so only the disc moves.
+            const e0 = Math.asin(clamp(B.py / camD, -1, 1)), m = 0.2, e1 = (e0 >= 0 ? 1 : -1) * Math.sqrt(e0 * e0 + m * m), dE = e1 - e0;
+            const al = Math.hypot(B.rx, B.rz) || 1, ax = B.rx / al, az = B.rz / al, cs = Math.cos(dE), sn = Math.sin(dE);
+            const rot = (X, Y, Z, s) => { // Rodrigues, about (ax, 0, az) by s·dE
+              const sN = sn * s, dot = X * ax + Z * az, cx = -az * Y, cy = az * X - ax * Z, cz = ax * Y; // a × v
+              return [X * cs + cx * sN + ax * dot * (1 - cs), Y * cs + cy * sN, Z * cs + cz * sN + az * dot * (1 - cs)];
+            };
+            // turn whichever way lands the camera at elevation e1
+            const want = camD * Math.sin(e1), sg2 = Math.abs(rot(B.px, B.py, B.pz, 1)[1] - want) <= Math.abs(rot(B.px, B.py, B.pz, -1)[1] - want) ? 1 : -1;
+            const c3 = rot(B.px, B.py, B.pz, sg2), u3 = rot(B.ux, B.uy, B.uz, sg2), f3 = rot(B.fx, B.fy, B.fz, sg2);
+            gl.uniform3f(U.cam, c3[0] / rsW, c3[1] / rsW, c3[2] / rsW);
+            gl.uniform3f(U.rgt, B.rx, 0, B.rz); gl.uniform3f(U.upv, u3[0], u3[1], u3[2]); gl.uniform3f(U.fwd, f3[0], f3[1], f3[2]);
             gl.uniform2f(U.off, x - this.w / 2 - this.ox, y - this.h / 2); gl.uniform1f(U.Rl, Rl); gl.uniform1f(U.foc, this.f);
             gl.uniform1f(U.k2, 1 / 2.598); gl.uniform1f(U.pxb, (2.598 / R) * ((vx1 - vx0) / ow) * 1.2); gl.uniform1f(U.tm, this.t); gl.uniform1f(U.ext, D.ext);
             gl.uniform3f(U.wr, D.rings[0].w, D.rings[1].w, D.rings[2].w);

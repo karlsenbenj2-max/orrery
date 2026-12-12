@@ -119,15 +119,16 @@ Claude connects through MCP or the CLI (`node cli.js overview`), so no API key i
 
 Claude reads in tiers and only goes deeper when it has to:
 
-1. `overview`: one line per note (id, title, tags, size, gist), nested by parent.
-2. `pack <query>`: digests of the best matches in one call.
-3. `read <note>` (digest): outline, key sentence for each section, links, backlinks and keywords. A tiny note comes back whole, because that's cheaper than its digest.
+1. `overview`: a map of the vault in about 1,500 tokens, however big it gets: the core note, the top tags, then one line per note (id, title, tags, size, gist). In a big vault, each star's planets fold into "⊕N planets", and `under=<note>` opens one system.
+2. `pack <query>`: digests of the best matches in one call, within a token budget.
+3. `read <note>` (digest): summary, outline, links, the note's planets with their gists, and its images with captions. A tiny note comes back whole, because that's cheaper than its digest.
 4. `read --level section --heading X`: just one part of a note.
-5. `read --level full`: only when really needed.
-6. `set_summary`: Claude stores its own dense summary, which replaces the auto digest until the note changes.
+5. `read --level full`: only when really needed. Long notes come in pages, with the offset for the next one.
+6. `set_summary`: Claude stores its own dense summary, which replaces the auto digest until the note changes. `set_summary att:ID` stores a one-line image caption.
 
-Each note's **Claude view** tab shows exactly what Claude sees and how many tokens it saves.
-Write operations include `patch_section` (rewrite one section) and `append`, so Claude never has to resend a whole note.
+Every reading tool takes `max_tokens`. Claude edits with `edit`: it replaces one exact snippet, one section, or appends, so it never resends a whole note. Images reach Claude as ~768 px previews (about 400 tokens instead of about 1,600) unless it asks for `size=full`. Orrery's connection instructions carry the essentials, so Claude doesn't need to read the guide note first.
+
+Each note's **Claude view** tab shows exactly what Claude sees. **Settings › Claude token use** shows how many tokens Orrery's answers have sent Claude, by tool.
 
 ## Build the desktop app
 

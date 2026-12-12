@@ -148,6 +148,30 @@ const D = require('./lib/digest');
     assert(/images: 1/.test(B.digestText ? B.digestText(v2, v2.meta(pl.id)) : B.read(v2, pl.id, 'digest')), 'digest must mention images');
     assert.throws(() => v2.putAtt(Buffer.from('hi'), 'text/html', 'x'), /Only/);
     assert.throws(() => v2.getAtt('nope'), /No such image/);
+    // image previews (encrypted, used for Claude by default) and captions shown in the digest
+    assert.equal(v2.getAtt(aid, true).preview, undefined, 'no preview yet: falls back to the full image');
+    const jpg = Buffer.from('ffd8ffe0preview', 'utf8');
+    v2.setAttPreview(aid, jpg, 'image/jpeg', 1, 1, 1, 1);
+    assert(!fs.readFileSync(path.join(v2.dir, 'att', aid + '.p.enc')).includes(jpg), 'preview stored in the clear');
+    const pvw = v2.getAtt(aid, true); assert(pvw.preview && pvw.data.equals(jpg) && pvw.mime === 'image/jpeg');
+    assert.throws(() => v2.setAttPreview(aid, jpg, 'text/html', 1, 1), /Bad preview/);
+    v2.setAttCaption(aid, 'A single dot');
+    assert(/att:\S+ "dot" — A single dot/.test(B.digestText(v2, v2.meta(pl.id))), 'digest must show the caption');
+    // star digests roll up their planets
+    assert(/planets:\n {2}- \S+ Planet note/.test(B.digestText(v2, v2.meta(kid.id))), 'digest must list planets with their gists');
+    // overview stays within its budget and folds planets when it must
+    for (let i = 0; i < 60; i++) v2.create({ title: 'Filler star ' + i, body: '# Filler ' + i + '\n' + 'lorem ipsum dolor '.repeat(20) });
+    const small = B.overview(v2, { budget: 500 });
+    assert(D.tok(small) < 700, 'overview over budget: ' + D.tok(small));
+    assert(/more stars/.test(small) && /⊕1 planet: Planet note/.test(small), small);
+    // long text comes in pages with a pointer to the next one
+    const big = v2.create({ title: 'Big', body: Array.from({ length: 400 }, (_, i) => 'line ' + i + ' ' + 'x'.repeat(40)).join('\n') });
+    const p1 = B.read(v2, big.id, 'full', null, { budget: 300 });
+    const nx = /offset=(\d+)\]/.exec(p1); assert(nx && D.tok(p1) < 420, 'page 1 must be cut with an offset');
+    const p2 = B.read(v2, big.id, 'full', null, { budget: 300, offset: +nx[1] });
+    assert(p2.includes('line ' + (+nx[1] - 1) + ' ') && !p2.includes('line 0 '), 'page 2 must continue where page 1 stopped');
+    // pack keeps to its budget
+    { const pk = B.pack(v2, 'filler', 10, 400); assert(D.tok(pk) < 520 && /also matching/.test(pk), 'pack over budget: ' + D.tok(pk)); }
     // deleting a vault needs its PIN and removes the folder
     const tmpV = await Vault.create(root, { label: 'Temp', pin: PW });
     const tv = new Vault(tmpV.dir); await assert.rejects(tv.checkPin('58203918'), /Wrong PIN/); await tv.checkPin(PW);

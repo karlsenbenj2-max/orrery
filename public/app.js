@@ -205,6 +205,7 @@
       $('#vaultLabel').textContent = S.idx.label;
       $('#main').classList.remove('dock'); showGalaxy();
     });
+    setTimeout(() => backfillPreviews().catch(() => { }), 4000);
     const fresh = [...S.notes.values()].filter(unseenClaude);
     if (fresh.length) toast(`Claude changed ${fresh.length} note${fresh.length > 1 ? 's' : ''} since you last looked — marked ✦ in the list`);
   }
@@ -447,8 +448,33 @@
         if (blob.size > 4e6) { blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9)); mime = 'image/jpeg'; }
       }
     } catch { }
-    const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
-    return { data: b64, mime };
+    const out = { data: await b64of(blob), mime };
+    try { Object.assign(out, await makePreview(blob)); } catch { }
+    return out;
+  }
+  const b64of = (blob) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
+  // A small copy for Claude: about 768 px on the long side costs Claude ~400 tokens to look at, instead of ~1,600.
+  async function makePreview(blob) {
+    const bm = await createImageBitmap(blob), big = Math.max(bm.width, bm.height), k = Math.min(1, 768 / big);
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(bm.width * k)); c.height = Math.max(1, Math.round(bm.height * k));
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(bm, 0, 0, c.width, c.height);
+    const pb = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+    return { w: bm.width, h: bm.height, preview: { data: await b64of(pb), mime: 'image/jpeg', w: c.width, h: c.height } };
+  }
+  // images pasted before previews existed get one in the background, a few at a time
+  async function backfillPreviews() {
+    const vid = S.vault;
+    let ids = []; try { ids = await api('GET', V('needpreview')); } catch { return; }
+    for (const id of ids.slice(0, 40)) {
+      if (S.vault !== vid || !S.token) return;
+      try {
+        const r = await fetch(V('att/' + id), { headers: { 'x-orrery': '1', 'x-session': S.token } });
+        if (!r.ok) continue;
+        const p = await makePreview(await r.blob());
+        await api('POST', V('att/' + id + '/preview'), { ...p.preview, fw: p.w, fh: p.h });
+      } catch { }
+      await new Promise((r) => setTimeout(r, 300));
+    }
   }
   async function insertImages(files) {
     if (!S.cur || S.notes.get(S.cur)?.system) return;
@@ -457,9 +483,9 @@
       if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) continue;
       $('#stSave').textContent = 'encrypting image…';
       try {
-        const { data, mime } = await prepImage(file);
+        const { data, mime, w, h, preview } = await prepImage(file);
         const name = (file.name && !/^image\.\w+$/.test(file.name) ? file.name.replace(/\.[^.]+$/, '') : 'pasted image ' + new Date().toLocaleString()).replace(/[\[\]]/g, '');
-        const { id } = await api('POST', V('att'), { data, mime, name });
+        const { id } = await api('POST', V('att'), { data, mime, name, w, h, preview });
         const md = `![${name}](att:${id})`, at = ed.selectionStart ?? ed.value.length;
         const pre = at > 0 && ed.value[at - 1] !== '\n' ? '\n' : '';
         ed.setRangeText(pre + md + '\n', at, ed.selectionEnd ?? at, 'end');
@@ -773,6 +799,17 @@
       asStatus.textContent = !i.on ? 'Off.' : msg || `${i.covered} of ${i.total} notes have a Claude summary · ${i.pending} waiting${i.state === 'working' ? ' · ' + i.detail : ''}${i.done ? ' · ' + i.done + ' written this session' : ''}`;
     };
     api('GET', V('autosum')).then(showAuto).catch(() => { });
+    // what Claude's reads of this vault cost, by tool (estimated tokens)
+    const usage = h('div', { class: 'usage muted' });
+    api('GET', V('claudeusage')).then((u) => {
+      if (!u || !Object.keys(u.ops).length) { usage.textContent = 'Claude hasn\'t read this vault yet.'; return; }
+      const fmt = (n) => (n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n));
+      const today = u.days[new Date().toISOString().slice(0, 10)] || 0, tot = Object.values(u.ops).reduce((a, o) => a + o.tok, 0);
+      const rows = Object.entries(u.ops).sort((a, b) => b[1].tok - a[1].tok).slice(0, 8);
+      usage.replaceChildren(
+        h('p', { text: `About ${fmt(today)} tokens today and ${fmt(tot)} since ${new Date(u.since).toLocaleDateString()} went to Claude from this vault (Orrery's answers only, estimated).` }),
+        h('table', { class: 'usage-t' }, ...rows.map(([op, o]) => h('tr', {}, h('td', { text: op }), h('td', { text: o.calls + (o.calls === 1 ? ' call' : ' calls') }), h('td', { text: '~' + fmt(o.tok) + ' tok' }), h('td', { text: '~' + fmt(Math.round(o.tok / o.calls)) + ' each' })))));
+    }).catch(() => { });
     const shield = h('input', { type: 'checkbox', class: 'switch' }); shield.checked = localStorage.getItem('orrery.shield') === '1';
     const save = async () => {
       const r = await api('PUT', V('settings'), { topic: topic.value, autoLockMin: +auto.value, bridge: br.checked, bridgeWrite: bw.checked, autoSum: as.checked, aiConsent: consented || undefined });
@@ -815,6 +852,7 @@
       h('p', { class: 'muted', text: 'Runs in the background through your Claude Code login (no API key) while this vault is unlocked. Note text is sent to Claude to be summarised, with no tools, and edited notes are re-summarised after they settle. Needs "Allow Claude to read" on.' }),
       asStatus,
       h('button', { class: 'ghost', text: 'Summarise now', onclick: async () => showAuto(await api('POST', V('autosum'))) }),
+      h('h4', { text: 'Claude token use' }), usage,
       h('p', { class: 'muted', text: 'Connect Claude Code once (run in a terminal):' }),
       h('div', { class: 'codebox', text: info.mcpCmd }),
       h('p', { class: 'muted', text: 'Or from any Claude session with a shell, no setup:' }),

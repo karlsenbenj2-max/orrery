@@ -431,3 +431,9 @@ html.desktop:has(#app:not([hidden])) #titlebar { background: #232327; border-bot
 .lock-card .vault-item { background: rgba(0,0,0,0.35); }
 .lock-card .vault-item:hover { background: rgba(255,255,255,0.07); }
 .lock-card .sub { color: #a3a3ab; }
+
+/* Claude token meter in Settings */
+.usage p { margin: 4px 0 6px; }
+.usage-t { width: 100%; border-collapse: collapse; font: 11.5px/1.5 var(--mono, ui-monospace, monospace); }
+.usage-t td { padding: 2px 6px 2px 0; color: var(--muted); }
+.usage-t td:first-child { color: var(--text, #e8e8ec); }

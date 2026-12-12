@@ -208,7 +208,15 @@ async function api(req, res, url) {
       if (M === 'POST' && !a1) {
         const b = await readBody(req, 18 * 1024 * 1024);
         const buf = Buffer.from(String(b.data || ''), 'base64');
-        return send(res, 200, { id: v.putAtt(buf, String(b.mime || ''), b.name) });
+        const id = v.putAtt(buf, String(b.mime || ''), b.name);
+        if (b.preview && b.preview.data) try { v.setAttPreview(id, Buffer.from(String(b.preview.data), 'base64'), String(b.preview.mime || ''), b.preview.w, b.preview.h, b.w, b.h); } catch { }
+        return send(res, 200, { id });
+      }
+      // a scaled-down copy for Claude, made by the app (for images pasted before previews existed, too)
+      if (M === 'POST' && a1 && a2 === 'preview') {
+        const b = await readBody(req, 3 * 1024 * 1024);
+        v.setAttPreview(a1, Buffer.from(String(b.data || ''), 'base64'), String(b.mime || ''), b.w, b.h, b.fw, b.fh);
+        return send(res, 200, { ok: true });
       }
       if (M === 'GET' && a1) {
         const a = v.getAtt(a1);
@@ -225,6 +233,8 @@ async function api(req, res, url) {
     case 'log': if (M === 'GET') return send(res, 200, v.index.log.slice().reverse()); break;
     case 'autosum': if (M === 'GET') return send(res, 200, autosum.info(v)); if (M === 'POST') { autosum.kick(); return send(res, 200, autosum.info(v)); } break;
     case 'claudeview': if (M === 'GET') return send(res, 200, { text: B.overview(v) }); break;
+    case 'claudeusage': if (M === 'GET') return send(res, 200, v.index.claudeUsage || null); break;
+    case 'needpreview': if (M === 'GET') return send(res, 200, Object.keys(v.index.atts).filter((id) => !v.index.atts[id].pv && v.index.atts[id].mime !== 'image/gif')); break;
     case 'settings': if (M === 'PUT') {
       const b = await readBody(req), s = v.index.settings;
       if (typeof b.topic === 'string' && b.topic.trim()) v.setTopic(b.topic);
@@ -251,7 +261,16 @@ async function api(req, res, url) {
 }
 
 // ---------- Claude bridge ----------
-const WRITE_OPS = new Set(['create', 'update', 'append', 'patch_section', 'set_summary']);
+const WRITE_OPS = new Set(['create', 'update', 'edit', 'append', 'patch_section', 'set_summary']);
+// Claude reads images at most ~1,600 tokens each (about width × height / 750 after it scales them to fit 1568 px)
+const imgTok = (w, h) => { if (!w || !h) return 1600; const k = Math.min(1, 1568 / Math.max(w, h), Math.sqrt(1.15e6 / (w * h))); return Math.min(1600, Math.ceil((w * k) * (h * k) / 750)); };
+// Token meter: what each Claude call cost, so the user (and we) can see where tokens go
+function meter(v, op, tok) {
+  const u = v.index.claudeUsage ||= { since: Date.now(), ops: {}, days: {} };
+  const o = u.ops[op] ||= { calls: 0, tok: 0 }; o.calls++; o.tok += tok;
+  const d = new Date().toISOString().slice(0, 10); u.days[d] = (u.days[d] || 0) + tok;
+  const ks = Object.keys(u.days).sort(); while (ks.length > 30) delete u.days[ks.shift()];
+}
 async function bridge(req, res) {
   if (req.method !== 'POST') throw err(405, 'POST only');
   if (req.headers.origin) throw err(403, 'Browsers may not use the bridge');
@@ -274,7 +293,7 @@ async function bridge(req, res) {
     v = open.find((x) => x.id === a.vault || x.label.toLowerCase() === String(a.vault).toLowerCase());
     if (!v) return text(`No vault "${a.vault}" is available to AI tools. It may not exist, be locked, or not be shared: ask the user to unlock it in Orrery and turn on Claude access in its Settings.`);
   } else {
-    if (open.length !== 1) return text(open.length ? `Several vaults open: ${open.map((x) => x.label).join(', ')}. Pass vault.` : 'No vault is unlocked with the Claude bridge on. Ask the user to unlock one in Orrery and enable the bridge in Settings.');
+    if (open.length !== 1) return text(open.length ? `Several vaults open: ${open.map((x) => `${x.label} (${x.index.settings.bridgeWrite ? 'read+write' : 'read-only'})`).join(', ')}. Pass vault.` : 'No vault is unlocked with the Claude bridge on. Ask the user to unlock one in Orrery and enable the bridge in Settings.');
     v = open[0];
   }
   if (WRITE_OPS.has(a.op) && !v.index.settings.bridgeWrite) return text(`Vault "${v.label}" is read-only for Claude. The user can allow writes in Settings.`);
@@ -284,19 +303,23 @@ async function bridge(req, res) {
   if (now - cs.last > 30 * 60000) cs.since = cs.last; cs.last = now;
   let out, hint = '';
   switch (a.op) {
-    case 'overview': out = B.overview(v, { depth: a.depth || 9, tag: a.tag, under: a.under }); break;
-    case 'search': out = B.search(v, a.query, a.limit || 12); break;
-    case 'pack': out = B.pack(v, a.query, Math.min(10, a.limit || 5)); break;
+    case 'overview': out = B.overview(v, { depth: a.depth || 9, tag: a.tag, under: a.under, budget: a.max_tokens }); break;
+    case 'search': out = B.search(v, a.query, Math.min(40, a.limit || 12)); break;
+    case 'pack': out = B.pack(v, a.query, Math.min(10, a.limit || 5), Math.max(300, Math.min(20000, +a.max_tokens || 2500))); break;
     case 'read': {
-      if (Array.isArray(a.notes) && a.notes.length) { out = a.notes.slice(0, 12).map((r) => B.read(v, r, a.level || 'digest', a.heading)).join('\n\n———\n\n'); break; }
+      const opt = { budget: Math.max(200, Math.min(20000, +a.max_tokens || 6000)), offset: a.offset };
+      if (Array.isArray(a.notes) && a.notes.length) {
+        const per = { ...opt, budget: Math.max(200, Math.floor(opt.budget / Math.min(12, a.notes.length))) };
+        out = a.notes.slice(0, 12).map((r) => B.read(v, r, a.level || 'digest', a.heading, per)).join('\n\n———\n\n'); break;
+      }
       if (!a.note) { out = 'Pass note (or notes: [..] to read several at once).'; break; }
-      out = B.read(v, a.note, a.level || 'digest', a.heading);
+      out = B.read(v, a.note, a.level || 'digest', a.heading, opt);
       const m = (a.level === 'full') && typeof a.note === 'string' && v.resolve(a.note);
       if (m && m.tok >= 300 && (!m.claude || m.claude.at < m.updated) && v.index.settings.bridgeWrite)
         hint = `\n\n[orrery: this note has no up-to-date summary. Save one with orrery_set_summary note=${m.id} so later reads cost ~${Math.max(60, Math.round(m.tok / 8))} tok instead of ~${m.tok}.]`;
       break;
     }
-    case 'changes': out = B.changes(v, a.since ? Date.parse(a.since) || 0 : cs.since); break;
+    case 'changes': out = a.recent ? 'Most recently edited notes:\n' + B.recent(v, Math.min(50, a.limit || 10)) : B.changes(v, a.since ? Date.parse(a.since) || 0 : cs.since); break;
     case 'stale': {
       const all = v.all().filter((n) => n.tok >= 120 && (!n.claude || n.claude.at < n.updated)).sort((x, y) => y.tok - x.tok);
       const st = autosum.info(v);
@@ -313,19 +336,46 @@ async function bridge(req, res) {
       else if (a.note) ids = v.attsIn(need(a.note).id).map((x) => x.id);
       else { out = 'Pass id (from a note\'s ![..](att:ID)) or note (all images in it).'; break; }
       if (!ids.length) { out = 'That note has no images.'; break; }
-      const imgs = ids.slice(0, 4).map((id) => { const x = v.getAtt(id); return { id, name: x.name, mime: x.mime, data: x.data.toString('base64') }; });
-      v.log('claude', 'image', ids.join(' ')); v.saveIndex();
-      return send(res, 200, { orreryImages: imgs, more: Math.max(0, ids.length - 4) });
+      const full = a.size === 'full';
+      const imgs = ids.slice(0, 4).map((id) => {
+        const x = v.getAtt(id, !full);
+        return { id, name: x.name, mime: x.mime, data: x.data.toString('base64'), caption: x.caption || '', size: x.preview ? `preview ${x.w}×${x.h}` : (x.w ? `full ${x.w}×${x.h}` : 'full'), tok: x.preview ? imgTok(x.w, x.h) : imgTok(x.w, x.h) };
+      });
+      v.log('claude', 'image', ids.join(' ')); meter(v, 'image', imgs.reduce((t, x) => t + x.tok, 0)); v.saveIndex();
+      return send(res, 200, { orreryImages: imgs, more: Math.max(0, ids.length - 4), write: !!v.index.settings.bridgeWrite });
     }
     case 'tasks': { const l = T.list(v); out = l.length ? `${l.length} open task${l.length > 1 ? 's' : ''} (soonest due first):\n` + l.slice(0, a.limit || 60).map((x) => `- [ ] ${x.text}  (in ${x.note} ${x.title})`).join('\n') : 'No open tasks.'; break; }
     case 'create': { const parent = a.parent ? need(a.parent).id : null; const n = v.create({ title: a.title, body: a.body || '', parent }, 'claude'); out = `created ${n.id} ${n.title}`; break; }
     case 'update': { const n = need(a.note); const parent = a.parent === undefined ? undefined : (a.parent === '' || a.parent === null ? null : need(a.parent).id); const r = v.update(n.id, { body: a.body, title: a.title, parent }, 'claude'); out = `updated ${r.id} ${r.title}${parent !== undefined ? ' · now orbits ' + (parent ? v.meta(parent).title : 'the centre') : ''}`; break; }
+    // Change part of a note without sending the whole note: replace one exact snippet, one heading's
+    // section, or append. (The note's history keeps the previous version.)
+    case 'edit': {
+      const n = need(a.note), b = v.body(n.id);
+      if (typeof a.old_text === 'string' && a.old_text) {
+        const nt = String(a.new_text ?? ''), cnt = b.split(a.old_text).length - 1;
+        if (!cnt) { out = `Error: old_text was not found in ${n.title}. Copy it exactly (orrery_read level=section or full), including spaces and line breaks.`; break; }
+        if (cnt > 1 && !a.replace_all) { out = `Error: old_text occurs ${cnt} times in ${n.title}. Add surrounding text so it is unique, or pass replace_all: true.`; break; }
+        v.update(n.id, { body: a.replace_all ? b.split(a.old_text).join(nt) : b.replace(a.old_text, () => nt) }, 'claude');
+        out = `edited ${n.title}: replaced ${a.replace_all ? cnt : 1} snippet${a.replace_all && cnt > 1 ? 's' : ''}`;
+      } else if (typeof a.heading === 'string' && a.heading) {
+        v.update(n.id, { body: D.replaceSection(b, a.heading, String(a.content || '')) }, 'claude'); out = `replaced section "${a.heading}" in ${n.title}`;
+      } else if (typeof a.append === 'string' && a.append) {
+        v.update(n.id, { body: b.replace(/\s*$/, '') + '\n\n' + a.append + '\n' }, 'claude'); out = `appended to ${n.title}`;
+      } else out = 'Error: pass old_text + new_text (replace a snippet), heading + content (replace a section), or append (add to the end).';
+      break;
+    }
     case 'append': { const n = need(a.note); const b = v.body(n.id); v.update(n.id, { body: b.replace(/\s*$/, '') + '\n\n' + String(a.text || '') + '\n' }, 'claude'); out = `appended to ${n.title}`; break; }
     case 'patch_section': { const n = need(a.note); v.update(n.id, { body: D.replaceSection(v.body(n.id), a.heading, String(a.content || '')) }, 'claude'); out = `patched "${a.heading}" in ${n.title}`; break; }
-    case 'set_summary': { const n = need(a.note); v.setClaudeSummary(n.id, a.summary); out = `summary saved for ${n.title}`; break; }
+    case 'set_summary': {
+      const att = /^att:/.test(String(a.note || '')) && String(a.note).slice(4);
+      if (att) { v.setAttCaption(att, a.summary); out = 'caption saved for image att:' + att; break; }
+      const n = need(a.note); v.setClaudeSummary(n.id, a.summary); out = `summary saved for ${n.title}`; break;
+    }
     default: throw err(400, 'Unknown op ' + a.op);
   }
-  if (!WRITE_OPS.has(a.op)) { v.log('claude', a.op, a.note || a.query || ''); v.saveIndex(); }
+  meter(v, a.op, D.tok(out) + D.tok(hint));
+  if (!WRITE_OPS.has(a.op)) v.log('claude', a.op, a.note || a.query || '');
+  v.saveIndex();
   // Anything that carries note text is fenced as data with a random marker the note itself can't fake;
   // Orrery's own hints go outside the fence.
   if (!WRITE_OPS.has(a.op)) {
@@ -430,6 +480,7 @@ server.on('error', (e) => {
   else { console.error(e); process.exit(1); }
 });
 server.listen(PORT, '127.0.0.1', () => {
+  require('./lib/tidy').scheduleTidy();
   if (WANT_UI) openWindow();
   fs.writeFileSync(BRIDGE_FILE, JSON.stringify({ port: PORT, token: BRIDGE_TOKEN, pid: process.pid }), { mode: 0o600 });
   console.log(`Orrery running at ${URL_}  (vaults in ${ROOT})\nClose the Orrery window (or press Ctrl+C here) to stop and lock everything.`);
