@@ -1115,16 +1115,21 @@
                     hits++;
                   }
                 }
-                // a thin layer of dust around the disc, so it never vanishes edge-on: glows warm (lit by
-                // the disc) and dims what lies behind it, like the dust lane of an edge-on galaxy
-                float dr = length(xn.xz) * k2;
-                if (abs(xn.y) < 1.2 && dr > 1.0 && dr < ext + 1.3) {
-                  float H = 0.12 + 0.06 * dr / k2 * 0.1, rho = exp(-(xn.y * xn.y) / (H * H)) * smoothstep(1.0, 1.35, dr) * (1.0 - smoothstep(ext * 0.75, ext + 1.3, dr));
+                // the disc is a real 3D slab of hot gas that flares outwards, not a flat sheet: seen exactly
+                // edge-on, sight lines run through it lengthwise, so it shows as a bright band (limb-brightened)
+                // instead of a hairline. Gas in front of the hole glows over the black; the rest stops at the shadow.
+                float dr = length(xn.xz) * k2, rW = length(xn.xz);
+                float H = 0.10 + 0.045 * rW; // scale height, Schwarzschild radii: thicker further out
+                if (abs(xn.y) < 3.0 * H && dr > 0.9 && dr < ext + 1.3) {
+                  float rho = exp(-(xn.y * xn.y) / (H * H)) * smoothstep(0.9, 1.3, dr) * (1.0 - smoothstep(ext * 0.7, ext + 1.3, dr));
                   if (rho > 0.01) {
                     vec4 cl = ring(r1, xn.xz * k2, tm * wr.y * 0.6);
-                    float clump = 0.55 + 0.9 * cl.a, em = rho * dt * clump * 0.16 * pow(1.3 / dr, 1.3);
-                    acc += tr * em * vec3(1.0, 0.66, 0.38) * dg; // no warm haze right round the shadow
-                    tr *= exp(-rho * dt * clump * 0.22);
+                    float clump = 0.6 + 0.8 * cl.a, em = rho * dt * clump * 0.30 * pow(1.3 / dr, 1.6);
+                    vec3 gc = mix(vec3(1.0, 0.62, 0.32), vec3(1.0, 0.86, 0.66), smoothstep(2.2, 1.1, dr));
+                    float fd = smoothstep(0.0, 0.5, dot(xn.xz, cam.xz) / max(rW * length(cam.xz), 1e-4)) * (hits == 0 ? 1.0 : 0.0);
+                    // over the black only the dense middle of the slab shows, crisp and bright, not a murky haze
+                    accN += tr * em * gc * fd * mix(1.0, 2.2 * smoothstep(0.35, 0.75, rho), 1.0 - shade); acc += tr * em * gc * (1.0 - fd) * dg;
+                    tr *= exp(-rho * dt * clump * 0.12);
                   }
                 }
                 x = xn;
@@ -1226,20 +1231,8 @@
               gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GL.tex);
             }
             const rsW = this.holeR / 2.598; // shadow radius = 3√3/2 Schwarzschild radii
-            // Never let the disc go fully edge-on: seen exactly side-on it is a hairline and the glow vanishes.
-            // The camera's whole frame is turned about its own horizontal axis so the disc always shows at
-            // least ~11° of tilt (a soft minimum: e' = √(e² + m²)). The hole is round, so only the disc moves.
-            const e0 = Math.asin(clamp(B.py / camD, -1, 1)), m = 0.2, e1 = (e0 >= 0 ? 1 : -1) * Math.sqrt(e0 * e0 + m * m), dE = e1 - e0;
-            const al = Math.hypot(B.rx, B.rz) || 1, ax = B.rx / al, az = B.rz / al, cs = Math.cos(dE), sn = Math.sin(dE);
-            const rot = (X, Y, Z, s) => { // Rodrigues, about (ax, 0, az) by s·dE
-              const sN = sn * s, dot = X * ax + Z * az, cx = -az * Y, cy = az * X - ax * Z, cz = ax * Y; // a × v
-              return [X * cs + cx * sN + ax * dot * (1 - cs), Y * cs + cy * sN, Z * cs + cz * sN + az * dot * (1 - cs)];
-            };
-            // turn whichever way lands the camera at elevation e1
-            const want = camD * Math.sin(e1), sg2 = Math.abs(rot(B.px, B.py, B.pz, 1)[1] - want) <= Math.abs(rot(B.px, B.py, B.pz, -1)[1] - want) ? 1 : -1;
-            const c3 = rot(B.px, B.py, B.pz, sg2), u3 = rot(B.ux, B.uy, B.uz, sg2), f3 = rot(B.fx, B.fy, B.fz, sg2);
-            gl.uniform3f(U.cam, c3[0] / rsW, c3[1] / rsW, c3[2] / rsW);
-            gl.uniform3f(U.rgt, B.rx, 0, B.rz); gl.uniform3f(U.upv, u3[0], u3[1], u3[2]); gl.uniform3f(U.fwd, f3[0], f3[1], f3[2]);
+            gl.uniform3f(U.cam, B.px / rsW, B.py / rsW, B.pz / rsW);
+            gl.uniform3f(U.rgt, B.rx, 0, B.rz); gl.uniform3f(U.upv, B.ux, B.uy, B.uz); gl.uniform3f(U.fwd, B.fx, B.fy, B.fz);
             gl.uniform2f(U.off, x - this.w / 2 - this.ox, y - this.h / 2); gl.uniform1f(U.Rl, Rl); gl.uniform1f(U.foc, this.f);
             gl.uniform1f(U.k2, 1 / 2.598); gl.uniform1f(U.pxb, (2.598 / R) * ((vx1 - vx0) / ow) * 1.2); gl.uniform1f(U.tm, this.t); gl.uniform1f(U.ext, D.ext);
             gl.uniform3f(U.wr, D.rings[0].w, D.rings[1].w, D.rings[2].w);
