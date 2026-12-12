@@ -410,3 +410,17 @@ html.desktop:has(#app:not([hidden])) #titlebar { background: #232327; border-bot
 #main.dock #parentSel { flex: 1 1 auto; max-width: none; }
 #main.dock .seg button { padding: 4px 9px; font-size: 12px; }
 #noteView.core #delBtn, #noteView.core #pinBtn { display: none; }
+
+/* the text area never grows under the status bar; the status bar keeps its own line */
+.panes { grid-template-rows: minmax(0, 1fr); overflow: hidden; }
+.panes > * { min-height: 0; }
+.status { flex: none; background: rgba(8,8,10,0.85); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; position: relative; z-index: 1; }
+.status > span { overflow: hidden; text-overflow: ellipsis; }
+.note-bar, .planets { flex: none; }
+
+/* planets: one compact row; "All N" opens the full list in a short scrolling box */
+.planets { flex-wrap: nowrap; overflow: hidden; padding: 6px 12px; gap: 5px; }
+.planets.open { flex-wrap: wrap; max-height: 26vh; overflow-y: auto; }
+.planets .chip { font-size: 11.5px; padding: 2px 9px; max-width: 170px; flex: none; }
+.planets .chip.more { color: var(--muted); border-style: dotted; }
+.planets .pl-label { flex: none; }

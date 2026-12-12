@@ -691,7 +691,12 @@
       // by its shadow instead of being warped round it.
       if (hole) this.drawHole(g, hole, time);
       const shR = hole ? this.holeR * hole.ss : 0;
-      const behind = (b) => hole && b.sz > hole.sz && (b.sx - hole.sx) ** 2 + (b.sy - hole.sy) ** 2 < shR * shR;
+      // behind the hole, everything is hidden out past the shadow: across the dark ring round it and the
+      // bright lensed disc, so nothing shows through around the black
+      const occR = shR * 1.8;
+      const behind = (b) => hole && b.sz > hole.sz && (b.sx - hole.sx) ** 2 + (b.sy - hole.sy) ** 2 < occR * occR;
+      const isBack = (A, Bb) => hole && (A.sz + Bb.sz) / 2 > hole.sz;
+      const back = [], backFar = [];
       g.save();
       if (shR > 1) { g.beginPath(); g.rect(0, 0, this.w, this.h); g.arc(hole.sx, hole.sy, shR, 0, TAU); g.clip('evenodd'); }
 
@@ -729,6 +734,7 @@
         if ((sStar && (A === sStar || Bb === sStar)) || (hStar && (A === hStar || Bb === hStar))) { active.push([A, Bb]); continue; }
         if (!A.vis && !Bb.vis) continue;
         if (++n > 9000) break;
+        if (isBack(A, Bb)) { ((A.x - Bb.x) ** 2 + (A.y - Bb.y) ** 2 + (A.z - Bb.z) ** 2 > longD2 ? backFar : back).push(A, Bb); continue; }
         if ((A.x - Bb.x) ** 2 + (A.y - Bb.y) ** 2 + (A.z - Bb.z) ** 2 > longD2) { far.push(A, Bb); continue; }
         g.moveTo(A.sx, A.sy); g.lineTo(Bb.sx, Bb.sy);
       }
@@ -753,7 +759,7 @@
         }
       };
       // orbit rings fade in as their orbit grows on screen; drawn in four opacity steps (one path each)
-      let rings = 0; const buckets = [[], [], [], []];
+      let rings = 0; const buckets = [[], [], [], []], backB = [[], [], [], []];
       for (const b of this.bodies) {
         if (rings > 300) break;
         let f = 0;
@@ -761,15 +767,28 @@
         // a child's orbit is drawn only in small families (or for the selected note); in big ones the
         // overlapping circles would read as a target, which is exactly the over-tidy look to avoid
         else if (b.kind === 'star' && b.depth > 0 && !b.free && b.ss > 0 && dimOf(b) === 1 && (b.up.children.length <= 4 || b.note.id === sel)) f = smooth(26, 70, b.orbit * b.ss);
-        if (f > 0.05) { buckets[Math.min(3, f * 4 | 0)].push(b); rings++; }
+        if (f > 0.05) { const bz = b.kind === 'planet' ? b.parent.sz : b.sz; (hole && bz > hole.sz ? backB : buckets)[Math.min(3, f * 4 | 0)].push(b); rings++; }
       }
-      buckets.forEach((L, i) => {
+      const strokeRings = (BK) => BK.forEach((L, i) => {
         if (!L.length) return;
         g.beginPath();
         for (const b of L) b.kind === 'planet' ? ringPath(b.parent.x, b.parent.y, b.parent.z, b.orbit, b.inc) : ringPath(b.cx, b.cy, b.cz, b.orbit, b.pinc || 0);
         g.strokeStyle = `rgba(255,255,255,${0.08 * (i + 1) / 4})`; g.lineWidth = 0.8; g.stroke();
       });
+      strokeRings(buckets);
       g.restore(); // threads and orbits never cross the shadow
+      // threads behind the hole: drawn with the wider cut-out
+      if (back.length || backFar.length || backB.some((L) => L.length)) {
+        g.save();
+        if (shR > 1) { g.beginPath(); g.rect(0, 0, this.w, this.h); g.arc(hole.sx, hole.sy, occR, 0, TAU); g.clip('evenodd'); }
+        g.lineWidth = 0.9;
+        g.beginPath(); for (let i = 0; i < back.length; i += 2) { g.moveTo(back[i].sx, back[i].sy); g.lineTo(back[i + 1].sx, back[i + 1].sy); }
+        g.strokeStyle = `rgba(225,228,236,${ea})`; g.stroke();
+        g.beginPath(); for (let i = 0; i < backFar.length; i += 2) { g.moveTo(backFar[i].sx, backFar[i].sy); g.lineTo(backFar[i + 1].sx, backFar[i + 1].sy); }
+        g.strokeStyle = `rgba(225,228,236,${ea * 0.55})`; g.stroke();
+        strokeRings(backB);
+        g.restore();
+      }
 
       // bodies and the black hole, far → near, so the hole's shadow hides what is behind it
       const order = [];
@@ -1049,7 +1068,7 @@
             vec3 d = normalize(fwd + rgt * (sp.x / foc) - upv * (sp.y / foc));
             vec3 x = cam, acc = vec3(0.0); bool go = true; int hits = 0; float tr = 1.0; // tr: light let through by dust so far
             // impact parameter: the shadow edge is b = 3√3/2; antialiased over one pixel
-            float b = length(cross(cam, d)), shade = clamp((b - 2.598) / pxb + 0.5, 0.0, 1.0);
+            float b = length(cross(cam, d)), shade = clamp((b - 2.598) / pxb + 0.5, 0.0, 1.0), dg = smoothstep(3.6, 6.5, b);
             float R0 = 32.0, cd = dot(x, d), c2 = dot(x, x) - R0 * R0;
             if (b > 15.0) go = false; // passes outside the disc and its dust: nothing to trace
             if (go && c2 > 0.0) { float q = cd * cd - c2; if (q < 0.0 || cd > 0.0) go = false; else x += d * (-cd - sqrt(q)); }
@@ -1067,8 +1086,12 @@
                   vec3 hp = mix(x, xn, x.y / (x.y - xn.y)); vec2 p = hp.xz * k2; float pr = length(p);
                   if (pr > 1.0 && pr < ext) {
                     vec4 a0 = ring(r0, p, tm * wr.x), a1 = ring(r1, p, tm * wr.y), a2 = ring(r2, p, tm * wr.z);
-                    // higher-order images (rays that looped round) are dimmer and thinner
+                    // the disc is an opaque surface: whatever lies behind it (sky, its own far side, the hole)
+                    // is covered, except towards its thin outer rim. Higher-order images are dimmer.
+                    float fo = (pr - 1.0) / (ext - 1.0);
+                    float op = clamp(max(max(a0.a, a1.a), a2.a) * 1.5 + 0.8 * (1.0 - smoothstep(0.55, 1.0, fo)), 0.0, 1.0);
                     acc += tr * (a0.rgb * a0.a + a1.rgb * a1.a + a2.rgb * a2.a + glow(pr)) * (hits == 0 ? 1.0 : hits == 1 ? 0.85 : 0.5);
+                    tr *= 1.0 - op;
                     hits++;
                   }
                 }
@@ -1080,7 +1103,7 @@
                   if (rho > 0.01) {
                     vec4 cl = ring(r1, xn.xz * k2, tm * wr.y * 0.6);
                     float clump = 0.55 + 0.9 * cl.a, em = rho * dt * clump * 0.16 * pow(1.3 / dr, 1.3);
-                    acc += tr * em * vec3(1.0, 0.66, 0.38);
+                    acc += tr * em * vec3(1.0, 0.66, 0.38) * dg; // no warm haze right round the shadow
                     tr *= exp(-rho * dt * clump * 0.22);
                   }
                 }
@@ -1089,7 +1112,9 @@
             }
             // light just outside the shadow comes from far away behind the hole (sky): keep it dark, not magnified dust
             // rays that fall into the hole show nothing: the shadow is solid black, with no disc showing through it
-            vec3 col = bg * tr * shade * smoothstep(2.598, 4.2, b) + acc * shade;
+            // the shadow is solid black with a crisp edge; round it, where the disc doesn't cover, it stays black
+            // too (no dim, magnified sky), and the sky only comes back well away from the hole
+            vec3 col = bg * tr * shade * smoothstep(3.0, 4.6, b) + acc * shade * 1.3;
             gl_FragColor = vec4(min(col, 1.0) * al, al);
           }`));
         gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
@@ -1229,10 +1254,23 @@
         this.drawDiscLayer(g, DL.F, 'near', phi);
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
-      // 4 · soft warm halo
+      // 4 · soft warm halo (2D fallback only: drawn over the ray-traced hole it tinted the black round the
+      // shadow brown, so the area next to the shadow looked murky and see-through)
+      if (!rt) {
       const gk = clamp(70 / R, 0.2, 1), gr = g.createRadialGradient(x, y, R * 1.2, x, y, R * 6);
       gr.addColorStop(0, `rgba(255,170,100,${0.14 * gk})`); gr.addColorStop(0.35, `rgba(255,150,80,${0.045 * gk})`); gr.addColorStop(1, 'rgba(255,140,70,0)');
       g.fillStyle = gr; g.beginPath(); g.arc(x, y, R * 6, 0, TAU); g.arc(x, y, R * 1.05, 0, TAU, true); g.fill();
+      } else {
+        // a hot orange glow laid over the hole's rim: it spills a little over the edge of the shadow and fills
+        // the dark gap between the shadow and the bent disc, so the black reads as a solid disc wrapped in light
+        const o = g.createRadialGradient(x, y, R * 0.86, x, y, R * 3.0);
+        o.addColorStop(0, 'rgba(255,160,90,0)');
+        o.addColorStop(0.07, 'rgba(255,196,130,0.95)');
+        o.addColorStop(0.2, 'rgba(255,178,108,0.7)');
+        o.addColorStop(0.45, 'rgba(255,150,80,0.16)');
+        o.addColorStop(1, 'rgba(255,140,70,0)');
+        g.fillStyle = o; g.beginPath(); g.arc(x, y, R * 3.0, 0, TAU); g.fill();
+      }
       g.restore();
     }
 

@@ -380,15 +380,20 @@
     if (!box) return;
     if (!n || n.system) { box.hidden = true; return; }
     box.hidden = false;
+    if (box.dataset.for !== n.id) { box.classList.remove('open'); box.dataset.for = n.id; }
     const kids = [...S.notes.values()].filter((c) => c.parent === n.id && !c.core).sort((a, b) => a.created - b.created);
     const parent = n.parent && S.notes.get(n.parent);
-    const chips = [];
+    const chips = []; let addAt = 1;
     if (n.core) chips.push(h('span', { class: 'pl-label', text: 'Core · ' + [...S.notes.values()].filter((c) => !c.parent && !c.core).length + ' stars orbit it' }));
     else {
       chips.push(h('span', { class: 'pl-label', text: parent ? 'Planet of' : 'Star' }));
       if (parent) chips.push(h('button', { class: 'chip up', text: '↖ ' + parent.title, onclick: () => openNote(parent.id) }));
-      chips.push(h('span', { class: 'pl-label', text: kids.length ? 'Planets' : 'No planets yet' }));
-      for (const c of kids) chips.push(h('button', { class: 'chip', text: '● ' + c.title, title: c.dg.gist || c.title, onclick: () => openNote(c.id) }));
+      chips.push(h('span', { class: 'pl-label', text: kids.length ? 'Planets' : 'No planets yet' })); addAt = chips.length;
+      // the add button and the 'All N' toggle come first, so they're never cut off at the end of the row
+      const open = box.classList.contains('open') && box.dataset.for === n.id, SHOW = 3;
+      if (kids.length > SHOW) chips.push(h('button', { class: 'chip more', text: open ? 'Show fewer ▴' : `All ${kids.length} ▾`, title: open ? '' : 'Show every planet of this note',
+        onclick: () => { box.classList.toggle('open', !open); renderPlanets(); } }));
+      for (const c of open ? kids : kids.slice(0, SHOW)) chips.push(h('button', { class: 'chip', text: '● ' + c.title, title: c.dg.gist || c.title, onclick: () => openNote(c.id) }));
     }
     const add = h('button', { class: 'chip add', text: n.core ? '＋ Star' : '＋ Planet', title: n.core ? 'A new note orbiting the black hole' : 'A new note that orbits this one' });
     add.onclick = () => {
@@ -409,7 +414,7 @@
       inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); done(false); } };
       inp.onblur = () => done(!!inp.value.trim());
     };
-    chips.push(add);
+    chips.splice(addAt, 0, add);
     box.replaceChildren(...chips);
   }
 
