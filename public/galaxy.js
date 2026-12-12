@@ -645,7 +645,7 @@
           }
           g.globalAlpha = Math.min(1, br);
           g.drawImage(this.starSprite(b.col), b.sx - glow / 2, b.sy - glow / 2, glow, glow);
-          if (r > 8 || b.bright > 0.78 || b.pinned) { // diffraction spikes on the big ones, fading along their length
+          if ((r > 8 || b.bright > 0.8 || b.pinned) && (this.interactive || b.bright > 0.93)) { // diffraction spikes on the biggest ones, fading along their length
             const L = core * (7 + 6 * b.bright) * (0.9 + 0.1 * twk); g.lineWidth = Math.max(0.7, core * 0.32);
             for (const [dx, dy, w] of [[1, 0, 1], [0, 1, 1], [0.7071, 0.7071, 0.35], [0.7071, -0.7071, 0.35]]) {
               const l = L * w, gr = g.createLinearGradient(b.sx - dx * l, b.sy - dy * l, b.sx + dx * l, b.sy + dy * l);
