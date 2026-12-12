@@ -1036,6 +1036,8 @@
         gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `precision highp float; varying vec2 v;
           uniform sampler2D src, r0, r1, r2;
           uniform float rs, es2, f0, px, gr, Rl, foc, k2, tm, ext, pxb;
+          const float pin = 0.56; // inner edge of the disc, in shadow radii (≈1.45 Schwarzschild radii)
+          const float pinF = 0.56; // inner edge of the near side, where it passes in front of the shadow
           uniform vec3 cam, rgt, upv, fwd, wr; uniform vec2 off; uniform vec4 sub; uniform float vs;
           // vs = 1: the source is a full-resolution copy of just the on-screen part of the patch (rect sub)
           vec2 tc(vec2 p) { return vs > 0.5 ? (p - sub.xy) / (sub.zw - sub.xy) : p * 0.5 + 0.5; }
@@ -1066,7 +1068,7 @@
             // the disc plane it picks up the disc's light, so the far side shows up bent over and under.
             vec2 sp = off + v * Rl;
             vec3 d = normalize(fwd + rgt * (sp.x / foc) - upv * (sp.y / foc));
-            vec3 x = cam, acc = vec3(0.0); bool go = true; int hits = 0; float tr = 1.0; // tr: light let through by dust so far
+            vec3 x = cam, acc = vec3(0.0), accN = vec3(0.0); bool go = true; int hits = 0; float tr = 1.0; // tr: light let through by dust so far
             // impact parameter: the shadow edge is b = 3√3/2; antialiased over one pixel
             float b = length(cross(cam, d)), shade = clamp((b - 2.598) / pxb + 0.5, 0.0, 1.0), dg = smoothstep(3.6, 6.5, b);
             float R0 = 32.0, cd = dot(x, d), c2 = dot(x, x) - R0 * R0;
@@ -1084,13 +1086,29 @@
                 vel = vh - 0.5 * dt * 1.5 * h2 * xn / pow(rn, 5.0);
                 if (x.y * xn.y < 0.0) {
                   vec3 hp = mix(x, xn, x.y / (x.y - xn.y)); vec2 p = hp.xz * k2; float pr = length(p);
-                  if (pr > 1.0 && pr < ext) {
+                  // the disc reaches in to just outside the photon sphere (1.5 Schwarzschild radii), so its bent
+                  // image wraps right onto the shadow's edge with no dark gap; the texture (made for radii 1..ext)
+                  // is stretched over pin..ext
+                  // the near side, passing in front of the shadow, starts further out, so it crosses the black as a
+                  // band with black showing below it (the far side, bent over the top, still hugs the shadow)
+                  float fr = hits == 0 ? smoothstep(0.0, 0.6, dot(hp.xz, cam.xz) / max(length(hp.xz) * length(cam.xz), 1e-4)) : 0.0;
+                  float pi0 = mix(pin, pinF, fr);
+                  if (pr > pi0 && pr < ext) {
+                    float pe = 1.0 + (pr - pi0) * (ext - 1.0) / (ext - pi0);
+                    p *= pe / pr; pr = pe;
                     vec4 a0 = ring(r0, p, tm * wr.x), a1 = ring(r1, p, tm * wr.y), a2 = ring(r2, p, tm * wr.z);
                     // the disc is an opaque surface: whatever lies behind it (sky, its own far side, the hole)
                     // is covered, except towards its thin outer rim. Higher-order images are dimmer.
                     float fo = (pr - 1.0) / (ext - 1.0);
                     float op = clamp(max(max(a0.a, a1.a), a2.a) * 1.5 + 0.8 * (1.0 - smoothstep(0.55, 1.0, fo)), 0.0, 1.0);
-                    acc += tr * (a0.rgb * a0.a + a1.rgb * a1.a + a2.rgb * a2.a + glow(pr)) * (hits == 0 ? 1.0 : hits == 1 ? 0.85 : 0.5);
+                    // where the surface is opaque but the streaky texture is faint, fill with the texture's own colour
+                    // so the solid disc reads bright, not as a dark, murky band
+                    vec3 em = a0.rgb * a0.a + a1.rgb * a1.a + a2.rgb * a2.a; float as = a0.a + a1.a + a2.a;
+                    vec3 base = as > 0.02 ? em / as : vec3(1.0, 0.72, 0.42);
+                    vec3 c = tr * (em + glow(pr) + base * max(0.0, op - min(as, 1.0)) * mix(0.15, 0.6, fr)) * (hits == 0 ? 1.0 : hits == 1 ? 0.85 : 0.5);
+                    // the near side, in front of the shadow, is kept even over the black (accN); everything else
+                    // stops at the shadow's edge
+                    accN += c * fr; acc += c * (1.0 - fr);
                     tr *= 1.0 - op;
                     hits++;
                   }
@@ -1112,9 +1130,9 @@
             }
             // light just outside the shadow comes from far away behind the hole (sky): keep it dark, not magnified dust
             // rays that fall into the hole show nothing: the shadow is solid black, with no disc showing through it
-            // the shadow is solid black with a crisp edge; round it, where the disc doesn't cover, it stays black
-            // too (no dim, magnified sky), and the sky only comes back well away from the hole
-            vec3 col = bg * tr * shade * smoothstep(3.0, 4.6, b) + acc * shade * 1.3;
+            // the shadow is black except where the near side of the (opaque) disc passes in front of it; round it
+            // there is no dim, magnified sky, which only comes back well away from the hole
+            vec3 col = bg * tr * shade * smoothstep(3.0, 4.6, b) + (acc * shade + accN) * 1.3;
             gl_FragColor = vec4(min(col, 1.0) * al, al);
           }`));
         gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
@@ -1261,8 +1279,8 @@
       gr.addColorStop(0, `rgba(255,170,100,${0.14 * gk})`); gr.addColorStop(0.35, `rgba(255,150,80,${0.045 * gk})`); gr.addColorStop(1, 'rgba(255,140,70,0)');
       g.fillStyle = gr; g.beginPath(); g.arc(x, y, R * 6, 0, TAU); g.arc(x, y, R * 1.05, 0, TAU, true); g.fill();
       } else {
-        // a hot orange glow laid over the hole's rim: it spills a little over the edge of the shadow and fills
-        // the dark gap between the shadow and the bent disc, so the black reads as a solid disc wrapped in light
+        // a hot glow laid over the hole's rim: it spills a little over the shadow's edge, so the black sits in
+        // a bright, soft halo
         const o = g.createRadialGradient(x, y, R * 0.86, x, y, R * 3.0);
         o.addColorStop(0, 'rgba(255,160,90,0)');
         o.addColorStop(0.07, 'rgba(255,196,130,0.95)');
