@@ -10,7 +10,7 @@
 //   node cli.js update <note> --body "md"      node cli.js set_summary <note> --summary "..."
 //   Add --vault NAME when several vaults are open. Use --body - (or --text -, --content -) to read stdin.
 const { call } = require('./lib/client');
-const HELP = `Orrery CLI — commands: overview | search Q | pack Q | read NOTE [--level gist|digest|outline|section|full] [--heading H] | recent | tags | vaults
+const HELP = `Orrery CLI — commands: overview | tasks | search Q | pack Q | read NOTE [--level gist|digest|outline|section|full] [--heading H] | recent | tags | vaults
   create TITLE --body MD [--parent X] | append NOTE --text MD | patch_section NOTE --heading H --content MD | update NOTE --body MD | set_summary NOTE --summary S
   Add --vault NAME when several vaults are open. Use - as a value to read stdin.`;
 

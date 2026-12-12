@@ -9,6 +9,7 @@ const { Vault } = require('./lib/vault');
 const B = require('./lib/bridge');
 const { AutoSummarizer } = require('./lib/autosum');
 const D = require('./lib/digest');
+const T = require('./lib/tasks');
 const C = require('./lib/crypto');
 const { TERMS_VERSION, TERMS_TEXT } = require('./lib/terms');
 
@@ -196,6 +197,8 @@ async function api(req, res, url) {
     case 'restore': if (M === 'POST' && a1) return send(res, 200, pub(v.restore(a1))); break;
     case 'purge': if (M === 'DELETE' && a1) { v.purge(a1); return send(res, 200, { ok: true }); } break;
     case 'search': if (M === 'GET') return send(res, 200, v.search(url.searchParams.get('q') || '', 50)); break;
+    case 'tasks': if (M === 'GET') return send(res, 200, T.list(v)); break;
+    case 'task': if (M === 'POST' && a1) { const b = await readBody(req); if (!Number.isInteger(b.idx) || b.idx < 0) throw err(400, 'Bad task'); return send(res, 200, pub(T.set(v, a1, b.idx, !!b.done, typeof b.text === 'string' ? b.text : undefined))); } break;
     case 'history': if (M === 'GET' && a1) return send(res, 200, v.history(a1, a2)); break;
     case 'log': if (M === 'GET') return send(res, 200, v.index.log.slice().reverse()); break;
     case 'autosum': if (M === 'GET') return send(res, 200, autosum.info(v)); if (M === 'POST') { autosum.kick(); return send(res, 200, autosum.info(v)); } break;
@@ -281,6 +284,7 @@ async function bridge(req, res) {
     }
     case 'recent': out = B.recent(v, a.limit || 10); break;
     case 'tags': out = B.tags(v); break;
+    case 'tasks': { const l = T.list(v); out = l.length ? `${l.length} open task${l.length > 1 ? 's' : ''} (soonest due first):\n` + l.slice(0, a.limit || 60).map((x) => `- [ ] ${x.text}  (in ${x.note} ${x.title})`).join('\n') : 'No open tasks.'; break; }
     case 'create': { const parent = a.parent ? need(a.parent).id : null; const n = v.create({ title: a.title, body: a.body || '', parent }, 'claude'); out = `created ${n.id} ${n.title}`; break; }
     case 'update': { const n = need(a.note); const parent = a.parent === undefined ? undefined : (a.parent === '' || a.parent === null ? null : need(a.parent).id); const r = v.update(n.id, { body: a.body, title: a.title, parent }, 'claude'); out = `updated ${r.id} ${r.title}${parent !== undefined ? ' · now orbits ' + (parent ? v.meta(parent).title : 'the centre') : ''}`; break; }
     case 'append': { const n = need(a.note); const b = v.body(n.id); v.update(n.id, { body: b.replace(/\s*$/, '') + '\n\n' + String(a.text || '') + '\n' }, 'claude'); out = `appended to ${n.title}`; break; }

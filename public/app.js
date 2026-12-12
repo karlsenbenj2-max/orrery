@@ -127,6 +127,32 @@
     onHover: (b, x, y) => showTip(b, x, y),
   });
 
+  // ---------- dates (local time) ----------
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const addDays = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return ymd(d); };
+  const fmtDay = (s, weekday) => new Date(s + 'T12:00').toLocaleDateString(undefined, weekday ? { weekday: 'long' } : { day: 'numeric', month: 'short' });
+  function dueInfo(due) {
+    const t = ymd(new Date());
+    if (due < t) return { cls: 'overdue', label: 'Overdue · ' + fmtDay(due) };
+    if (due === t) return { cls: 'today', label: 'Today' };
+    if (due === addDays(1)) return { cls: 'soon', label: 'Tomorrow' };
+    if (due <= addDays(6)) return { cls: 'soon', label: fmtDay(due, true) };
+    return { cls: '', label: fmtDay(due) };
+  }
+  function decorateDue(root) { for (const el of root.querySelectorAll('.due')) { const i = dueInfo(el.dataset.due); el.className = 'due ' + i.cls; el.textContent = '📅 ' + i.label; el.title = 'Due ' + el.dataset.due; } }
+  // "@tomorrow", "@friday" and friends become real dates
+  const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+  const DATE_WORDS = 'today|tomorrow|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?';
+  function relDate(w) {
+    w = w.toLowerCase(); const d = new Date();
+    if (w === 'tomorrow') d.setDate(d.getDate() + 1);
+    else if (w !== 'today') { const i = DAYS.indexOf(w.slice(0, 3)); d.setDate(d.getDate() + ((i - d.getDay() + 7) % 7 || 7)); }
+    return ymd(d);
+  }
+  const DATE_ANY = new RegExp('(^|\\s)@(' + DATE_WORDS + ')(?=\\s|$)', 'gi'), DATE_END = new RegExp('(^|\\s)@(' + DATE_WORDS + ') $', 'i');
+  const expandDates = (t) => t.replace(DATE_ANY, (_, pre, w) => pre + '@' + relDate(w));
+  const DUE_TOKEN = /(^|\s)(?:@|due:\s?|📅\s?)\d{4}-\d{2}-\d{2}\b/gu;
+
   // Vaults made by earlier versions could have AI access on without a recorded consent: ask once.
   async function checkAiConsent() {
     const s = S.idx.settings;
@@ -160,7 +186,7 @@
   const byClaude = (n) => n.by === 'claude' || n.by === 'claude-auto';
   const unseenClaude = (n) => byClaude(n) && n.by !== 'claude-auto' && (seen()[n.id] || 0) < n.updated;
   function markSeen(id) { const s = seen(); s[id] = Date.now(); localStorage.setItem(seenKey(), JSON.stringify(s)); }
-  function refreshAll() { renderTree(); renderTrash(); renderStats(); galaxy.setData({ topic: S.idx.topic, notes: [...S.notes.values()] }); fillParentSel(); }
+  function refreshAll() { renderTree(); renderTrash(); renderStats(); galaxy.setData({ topic: S.idx.topic, notes: [...S.notes.values()] }); fillParentSel(); refreshTaskBadge(); }
   const titleIdx = () => new Map([...S.notes.values()].map((n) => [n.title.toLowerCase(), n]));
 
   function renderStats() {
@@ -234,7 +260,7 @@
   // ---------- galaxy view ----------
   function showGalaxy() {
     flushSave();
-    $('#noteView').hidden = true; $('#galaxyView').hidden = false; $('#app').classList.add('no-right');
+    $('#noteView').hidden = true; $('#galaxyView').hidden = false; $('#app').classList.add('no-right'); $('#app').classList.remove('focus');
     galaxy.start(); if (S.cur) galaxy.focus(S.cur);
   }
   function showTip(b, x, y) {
@@ -309,6 +335,7 @@
     if (S.mode === 'edit') return;
     const ti = titleIdx();
     $('#preview').innerHTML = MD.render(S.body, { exists: (t) => ti.has(t.toLowerCase()) });
+    decorateDue($('#preview'));
   }
   $('#preview').onclick = (e) => {
     const a = e.target.closest('a.wikilink');
@@ -323,7 +350,7 @@
   function renderStatus() {
     const n = S.notes.get(S.cur); if (!n) return;
     const words = (S.body.match(/\S+/g) || []).length;
-    $('#stWords').textContent = `${words} words`;
+    $('#stWords').textContent = `${words} words · ${Math.max(1, Math.round(words / 230))} min read`;
     const dTok = tok(S.view);
     $('#stTok').textContent = `full ~${fmtK(tok(S.body))} tok · Claude digest ~${fmtK(dTok)} tok`;
   }
@@ -371,9 +398,51 @@
 
   // ---------- editor ----------
   const ed = $('#editor');
-  ed.addEventListener('input', () => { onEdit(); autocomplete(); });
+  ed.addEventListener('input', (e) => { if (e.data === ' ') expandDateBeforeCaret(); onEdit(); autocomplete(); });
+  function expandDateBeforeCaret() {
+    const c = ed.selectionStart, ls = ed.value.lastIndexOf('\n', c - 1) + 1;
+    const m = DATE_END.exec(ed.value.slice(ls, c)); if (!m) return;
+    ed.setRangeText('@' + relDate(m[2]) + ' ', ls + m.index + m[1].length, c, 'end');
+  }
+  function wrapSel(a, b) {
+    const s0 = ed.selectionStart, s1 = ed.selectionEnd, sel = ed.value.slice(s0, s1);
+    ed.setRangeText(a + sel + b, s0, s1, 'end');
+    if (sel) ed.setSelectionRange(s0 + a.length, s0 + a.length + sel.length); else ed.selectionStart = ed.selectionEnd = s0 + a.length;
+    onEdit(); return !sel;
+  }
+  // Ctrl+Enter: tick / untick the task on this line, or turn the line into a task
+  function toggleLineTask() {
+    const v = ed.value, c = ed.selectionStart, ls = v.lastIndexOf('\n', c - 1) + 1; let le = v.indexOf('\n', c); if (le < 0) le = v.length;
+    const line = v.slice(ls, le); let m, nl;
+    if ((m = /^(\s*[-*+]\s+\[)([ xX])(\].*)$/.exec(line))) nl = m[1] + (m[2] === ' ' ? 'x' : ' ') + m[3];
+    else if ((m = /^(\s*)([-*+]|\d+\.)\s+(.*)$/.exec(line))) nl = `${m[1]}- [ ] ${m[3]}`;
+    else nl = line.replace(/^(\s*)/, (w) => w + '- [ ] ');
+    ed.setRangeText(nl, ls, le, 'preserve'); const p = Math.max(ls, c + nl.length - line.length); ed.setSelectionRange(p, p); onEdit();
+  }
+  // Alt+Up / Alt+Down: move the current line (or selected lines)
+  function moveLines(dir) {
+    const v = ed.value, s0 = ed.selectionStart, s1 = ed.selectionEnd;
+    const a = v.lastIndexOf('\n', s0 - 1) + 1; let b = v.indexOf('\n', s1 > s0 && v[s1 - 1] === '\n' ? s1 - 1 : s1); if (b < 0) b = v.length;
+    const block = v.slice(a, b);
+    if (dir < 0) {
+      if (a === 0) return;
+      const pa = v.lastIndexOf('\n', a - 2) + 1, prev = v.slice(pa, a - 1);
+      ed.setRangeText(block + '\n' + prev, pa, b, 'preserve'); ed.setSelectionRange(s0 - prev.length - 1, s1 - prev.length - 1);
+    } else {
+      if (b >= v.length) return;
+      let nb = v.indexOf('\n', b + 1); if (nb < 0) nb = v.length; const next = v.slice(b + 1, nb);
+      ed.setRangeText(next + '\n' + block, a, nb, 'preserve'); ed.setSelectionRange(s0 + next.length + 1, s1 + next.length + 1);
+    }
+    onEdit();
+  }
   ed.addEventListener('keydown', (e) => {
     if (!$('#ac').hidden && acKey(e)) return;
+    const emod = e.ctrlKey || e.metaKey, ek = e.key.toLowerCase();
+    if (emod && e.key === 'Enter') { e.preventDefault(); toggleLineTask(); return; }
+    if (emod && !e.shiftKey && ek === 'k') { e.preventDefault(); if (wrapSel('[[', ']]')) autocomplete(); return; }
+    if (emod && e.shiftKey && ek === 'h') { e.preventDefault(); wrapSel('==', '=='); return; }
+    if (emod && e.key === ';') { e.preventDefault(); ed.setRangeText(ymd(new Date()), ed.selectionStart, ed.selectionEnd, 'end'); onEdit(); return; }
+    if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); moveLines(e.key === 'ArrowUp' ? -1 : 1); return; }
     if (e.key === 'Tab') {
       e.preventDefault();
       const { selectionStart: s, selectionEnd: en, value: v } = ed;
@@ -556,6 +625,8 @@
     ask(br, 'br'); ask(bw, 'bw'); ask(as, 'as');
     for (const el of [topic, auto]) el.addEventListener('change', save);
     shield.onchange = () => localStorage.setItem('orrery.shield', shield.checked ? '1' : '0');
+    const bgf = h('input', { type: 'checkbox', class: 'switch' }); bgf.checked = localStorage.getItem('orrery.bgfps') !== '0';
+    bgf.onchange = () => { localStorage.setItem('orrery.bgfps', bgf.checked ? '1' : '0'); applyBgFps(); };
     const pinAttrs = { type: 'password', inputmode: 'numeric', maxlength: 12, autocomplete: 'off', class: 'pin-input' };
     const oldPw = h('input', { ...pinAttrs, placeholder: 'Current PIN' });
     const newPw = h('input', { ...pinAttrs, placeholder: 'New PIN (6–12 digits)' });
@@ -566,6 +637,7 @@
       h('label', {}, 'Topic (the sun)', topic),
       h('label', {}, 'Auto-lock after idle (minutes)', auto),
       h('label', {}, 'Privacy shield when window loses focus', shield),
+      h('label', {}, 'Save power in the background: slow the galaxy to 15 fps while Orrery isn\'t the active window', bgf),
       h('h3', { text: 'Claude bridge' }),
       h('p', { class: 'muted', text: 'Lets Claude (Claude Code or the Claude desktop app) work with this vault through a local connection, with no API key. Orrery sends nothing itself, but any note Claude reads is sent to Anthropic as part of your conversation. Off until you turn it on, and only while this vault is unlocked.' }),
       h('label', {}, 'Allow Claude to read this vault', br),
@@ -611,11 +683,131 @@
     S.notes.set(m.id, m); refreshAll(); await openNote(m.id);
     if (!title) { $('#titleInput').focus(); $('#titleInput').select(); }
   }
-  async function dailyNote() {
-    const d = new Date(), t = d.toISOString().slice(0, 10);
-    const ex = titleIdx().get(t.toLowerCase());
-    if (ex) return openNote(ex.id);
-    await newNote(t, `# ${d.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}\n\n## Focus\n- [ ] \n\n## Notes\n\n## Log\n`);
+  // Today's daily note, created if needed (without opening it). Unfinished tasks from the last daily note
+  // move into today's Focus; in the old note they are ticked and point here ("→ [[2026-12-12]]").
+  async function ensureDaily() {
+    const d = new Date(), t = ymd(d);
+    const ex = titleIdx().get(t); if (ex) return ex.id;
+    await flushSave();
+    const prev = [...S.notes.values()].filter((n) => /^\d{4}-\d{2}-\d{2}$/.test(n.title) && n.title < t).sort((a, b) => b.title.localeCompare(a.title))[0];
+    let carried = [], prevLines = null;
+    if (prev) {
+      prevLines = (await api('GET', V('note/' + prev.id))).body.replace(/\r\n?/g, '\n').split('\n');
+      for (const l of prevLines) { const m = /^\s*[-*+]\s+\[ \]\s*(.*)$/.exec(l); if (m && m[1].trim()) carried.push(m[1].trim()); }
+    }
+    const focus = (carried.length ? `_Carried over from [[${prev.title}]]_\n` + carried.map((c) => '- [ ] ' + c).join('\n') + '\n' : '') + '- [ ] ';
+    const m = await api('POST', V('note'), { title: t, body: `# ${d.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}\n\n## Focus\n${focus}\n\n## Notes\n\n## Log\n` });
+    S.notes.set(m.id, m);
+    if (carried.length) {
+      const moved = prevLines.map((l) => l.replace(/^(\s*[-*+]\s+\[) (\]\s*)(\S.*)$/, (_, a, b, rest) => `${a}x${b}${rest} → [[${t}]]`));
+      const pm = await api('PUT', V('note/' + prev.id), { body: moved.join('\n') }); S.notes.set(pm.id, pm);
+      toast(`${carried.length} unfinished task${carried.length > 1 ? 's' : ''} carried over from ${prev.title}`);
+    }
+    refreshAll(); return m.id;
+  }
+  async function dailyNote() { await flushSave(); openNote(await ensureDaily()); }
+
+  // ---------- tasks across the vault ----------
+  let badgeT;
+  function refreshTaskBadge() {
+    clearTimeout(badgeT);
+    badgeT = setTimeout(async () => {
+      if (!S.vault || $('#app').hidden) return;
+      const l = await api('GET', V('tasks')).catch(() => null); if (!l) return;
+      const t = ymd(new Date()), n = l.filter((x) => x.due && x.due <= t).length, b = $('#taskBadge');
+      b.hidden = !n; b.textContent = n; $('#tasksBtn').title = n ? `All tasks: ${n} due today or overdue (Ctrl+Shift+T)` : 'All tasks (Ctrl+Shift+T)';
+    }, 500);
+  }
+  async function afterTaskChange(nid) {
+    refreshAll();
+    if (S.cur === nid && !S.dirty) { const r = await api('GET', V('note/' + nid)); if (S.cur === nid && !S.dirty) { S.body = r.body; $('#editor').value = r.body; renderPreview(); renderStatus(); } }
+  }
+  // a quick-added task goes into today's daily note, under Focus
+  async function addTask(text) {
+    text = expandDates(text.trim()); if (!text) return;
+    await flushSave();
+    const id = await ensureDaily(), lines = (await api('GET', V('note/' + id))).body.replace(/\r\n?/g, '\n').split('\n'), line = '- [ ] ' + text;
+    const at = lines.findIndex((l) => /^##\s+Focus\s*$/i.test(l));
+    if (at < 0) lines.push(line);
+    else {
+      let i = at + 1, last = at, blank = -1;
+      for (; i < lines.length && !/^#{1,6}\s/.test(lines[i]); i++) if (/^\s*[-*+]\s/.test(lines[i])) { last = i; if (blank < 0 && /^\s*[-*+]\s+\[ \]\s*$/.test(lines[i])) blank = i; }
+      if (blank >= 0) lines[blank] = line; else lines.splice(last + 1, 0, line);
+    }
+    const m = await api('PUT', V('note/' + id), { body: lines.join('\n') }); S.notes.set(m.id, m); await afterTaskChange(id);
+  }
+  async function openTasks() {
+    await flushSave();
+    const list = await api('GET', V('tasks')), t = ymd(new Date()), wk = addDays(7), ti = titleIdx();
+    const add = h('input', { type: 'text', class: 'tk-add', placeholder: 'Add a task… (try "call mum @tomorrow")' });
+    add.onkeydown = async (e) => { if (e.key === 'Enter' && add.value.trim()) { const v = add.value; add.value = ''; try { await addTask(v); toast('Added to today\'s daily note'); openTasks(); } catch (er) { toast(er.message); } } };
+    const row = (x) => {
+      const cb = h('input', { type: 'checkbox' }), txt = h('span', { class: 'tk-text' });
+      txt.innerHTML = MD.render(x.text.replace(DUE_TOKEN, ' ').trim() || '(empty task)', { exists: (n) => ti.has(n.toLowerCase()) }).replace(/^<p>|<\/p>$/g, '');
+      const info = x.due ? dueInfo(x.due) : null;
+      const r = h('div', { class: 'tk' }, cb, txt, info ? h('span', { class: 'due ' + info.cls, text: '📅 ' + info.label, title: 'Due ' + x.due }) : '',
+        h('button', { class: 'link tk-note', text: x.title, title: 'Open note', onclick: () => { closeDialog(); openNote(x.note); } }));
+      txt.onclick = (e) => { const a = e.target.closest('a.wikilink'); if (a) { closeDialog(); openByTitle(a.dataset.note, a.dataset.heading); } };
+      cb.onchange = async () => {
+        try { const m = await api('POST', V('task/' + x.note), { idx: x.idx, done: cb.checked, text: x.text }); S.notes.set(m.id, m); r.classList.toggle('done', cb.checked); await afterTaskChange(x.note); }
+        catch (e) { cb.checked = !cb.checked; toast(e.message); }
+      };
+      return r;
+    };
+    const groups = [['Overdue', (x) => x.due && x.due < t], ['Today', (x) => x.due === t], ['Next 7 days', (x) => x.due && x.due > t && x.due <= wk], ['Later', (x) => x.due && x.due > wk], ['No due date', (x) => !x.due]];
+    const kids = [add, h('p', { class: 'muted tk-help', text: 'Every "- [ ]" checkbox in every note shows up here. Give one a due date with @2026-12-20, @tomorrow or @friday.' })];
+    for (const [name, test] of groups) { const g = list.filter(test); if (g.length) kids.push(h('h3', { text: `${name} · ${g.length}` }), ...g.map(row)); }
+    if (!list.length) kids.push(h('p', { class: 'muted', text: 'No open tasks. Nice.' }));
+    dialog('Tasks', kids); setTimeout(() => add.focus(), 30);
+  }
+  $('#tasksBtn').onclick = openTasks;
+
+  // ---------- templates ----------
+  const TEMPLATES = [
+    { name: 'Meeting notes', icon: '👥', title: 'Meeting {{date}}', body: '# {{title}}\n\n{{date:long}} · {{time}}\n\n## Attendees\n- \n\n## Agenda\n- \n\n## Notes\n\n## Decisions\n- \n\n## Action items\n- [ ] \n' },
+    { name: 'Journal entry', icon: '📓', title: 'Journal {{date}}', body: '# {{title}}\n\n{{date:long}}\n\n## How I feel\n\n## Grateful for\n1. \n\n## What happened\n\n## Tomorrow\n- [ ] \n' },
+    { name: 'To-do list', icon: '☑', title: '', body: '# {{title}}\n\n- [ ] \n' },
+    { name: 'Project', icon: '🚀', title: '', body: '# {{title}}\n\n## Goal\n\n## Why it matters\n\n## Milestones\n- [ ] \n\n## Resources\n- \n\n## Log\n- {{date}}: started\n' },
+    { name: 'Weekly review', icon: '🗓', title: 'Week of {{date}}', body: '# {{title}}\n\n## Wins\n- \n\n## Challenges\n- \n\n## Lessons\n- \n\n## Next week\n- [ ] \n' },
+    { name: 'Book or article', icon: '📚', title: '', body: '# {{title}}\n\n**Author:** \n**Started:** {{date}}\n\n## Key ideas\n- \n\n## Quotes\n> \n\n## My thoughts\n\n## Rating\n☆☆☆☆☆\n' },
+    { name: 'Recipe', icon: '🍳', title: '', body: '# {{title}}\n\n**Serves:** \n**Time:** \n\n## Ingredients\n- \n\n## Steps\n1. \n\n## Notes\n' },
+  ];
+  function fillTemplate(src, title) {
+    const d = new Date();
+    return src.replace(/\{\{\s*(title|date:long|date|time|weekday)\s*\}\}/g, (_, k) => k === 'title' ? title : k === 'date' ? ymd(d) : k === 'time' ? d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+      : k === 'weekday' ? d.toLocaleDateString(undefined, { weekday: 'long' }) : d.toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }));
+  }
+  function openTemplates() {
+    const tIn = h('input', { type: 'text', class: 'tpl-title', placeholder: 'Title (optional)' });
+    const pick = async (tpl) => {
+      let body = tpl.body;
+      if (tpl.note) body = (await api('GET', V('note/' + tpl.note))).body.replace(/(^|[ \t])#template\b[ \t]*/gi, (_, p) => p).replace(/^\s+/, '');
+      const title = tIn.value.trim() || fillTemplate(tpl.title || '', '');
+      if (!title) body = body.replace(/^#\s+\{\{\s*title\s*\}\}\s*\n+/, '');
+      closeDialog(); await newNote(title, fillTemplate(body, title || 'Untitled'));
+    };
+    const card = (tpl) => h('button', { class: 'tpl', onclick: () => pick(tpl) }, h('span', { class: 'tpl-ic', text: tpl.icon || '📄' }), h('b', { text: tpl.name }),
+      h('small', { text: tpl.note ? 'your template' : (tpl.body.match(/^##\s+(.+)$/gm) || []).map((x) => x.slice(3)).slice(0, 3).join(' · ') || 'checklist' }));
+    const mine = [...S.notes.values()].filter((n) => !n.system && n.tags.includes('template')).map((n) => ({ name: n.title, icon: '📄', note: n.id }));
+    dialog('New note from a template', [tIn, h('div', { class: 'tpl-grid' }, ...TEMPLATES.map(card)), h('h3', { text: 'Your templates' }),
+      mine.length ? h('div', { class: 'tpl-grid' }, ...mine.map(card)) : h('p', { class: 'muted', text: 'Tag any note #template and it appears here. {{title}}, {{date}}, {{date:long}}, {{time}} and {{weekday}} are filled in for you.' })]);
+    setTimeout(() => tIn.focus(), 30);
+  }
+
+  // ---------- focus mode & print ----------
+  function toggleFocus(on = !$('#app').classList.contains('focus')) {
+    if (on && $('#noteView').hidden) return;
+    $('#app').classList.toggle('focus', on);
+    if (on) { toast('Focus mode: Esc or Ctrl+Shift+F to leave'); if (S.mode !== 'read') $('#editor').focus(); }
+  }
+  $('#focusBtn').onclick = () => toggleFocus();
+  function printNote() {
+    if (!S.cur || $('#noteView').hidden) return toast('Open a note to print it');
+    const n = S.notes.get(S.cur), ti = titleIdx(), box = h('article', { id: 'printView', class: 'md' }), body = h('div');
+    body.innerHTML = MD.render(S.body, { exists: (t) => ti.has(t.toLowerCase()) }); decorateDue(body);
+    if (!/^#\s/.test(S.body.trimStart())) box.append(h('h1', { text: n.title }));
+    box.append(body); document.body.append(box);
+    try { window.print(); } finally { setTimeout(() => box.remove(), 500); }
   }
   async function lockAll() { await flushSave(); await api('POST', '/api/lock', { vault: S.vault }).catch(() => { }); toLock(); }
   $('#newNoteBtn').onclick = () => newNote(); $('#dailyBtn').onclick = dailyNote; $('#lockBtn').onclick = lockAll;
@@ -623,7 +815,11 @@
 
   const commands = [
     { name: 'New note', key: 'Ctrl+N', run: () => newNote() },
+    { name: 'New note from template', key: 'Ctrl+Shift+N', run: openTemplates },
     { name: 'Open today\'s daily note', key: 'Ctrl+D', run: dailyNote },
+    { name: 'Tasks: everything to do', key: 'Ctrl+Shift+T', run: openTasks },
+    { name: 'Focus mode', key: 'Ctrl+Shift+F', run: () => toggleFocus() },
+    { name: 'Print / save note as PDF', run: printNote },
     { name: 'Show galaxy', key: 'Ctrl+G', run: showGalaxy },
     { name: 'Lock vault', key: 'Ctrl+L', run: lockAll },
     { name: 'Switch vault', run: () => $('#switchVault').click() },
@@ -645,7 +841,8 @@
   const fuzzy = (q, s) => { q = q.toLowerCase(); s = s.toLowerCase(); if (!q) return 1; const i = s.indexOf(q); if (i >= 0) return 100 - i; let j = 0; for (const c of s) if (c === q[j]) j++; return j === q.length ? 1 : 0; };
   function drawPalette() {
     const q = $('#palInput').value.trim();
-    const notes = [...S.notes.values()].map((n) => ({ name: n.title, sub: fmtK(n.tok) + ' tok', run: () => openNote(n.id), s: fuzzy(q, n.title) + (n.pinned ? 5 : 0) }));
+    // with nothing typed, notes are listed most recently edited first
+    const notes = [...S.notes.values()].map((n) => ({ name: n.title, sub: q ? fmtK(n.tok) + ' tok' : 'edited ' + ago(n.updated), run: () => openNote(n.id), s: q ? fuzzy(q, n.title) + (n.pinned ? 5 : 0) : 1 + n.updated / 1e14 }));
     const cmds = palNotesOnly ? [] : commands.map((c) => ({ name: '› ' + c.name, sub: c.key || '', run: c.run, s: fuzzy(q, c.name) + 2 }));
     palItems = [...cmds, ...notes].filter((x) => x.s > 0).sort((a, b) => b.s - a.s).slice(0, 40);
     if (q && palNotesOnly !== null) palItems.push({ name: `＋ Create “${q}”`, sub: 'new note', run: () => newNote(q) });
@@ -665,7 +862,10 @@
   document.addEventListener('keydown', (e) => {
     if ($('#app').hidden) return;
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
-    if (mod && k === 'p') { e.preventDefault(); openPalette(false); }
+    if (mod && e.shiftKey && k === 'n') { e.preventDefault(); openTemplates(); }
+    else if (mod && e.shiftKey && k === 't') { e.preventDefault(); openTasks(); }
+    else if (mod && e.shiftKey && k === 'f') { e.preventDefault(); toggleFocus(); }
+    else if (mod && k === 'p') { e.preventDefault(); openPalette(false); }
     else if (mod && k === 'o') { e.preventDefault(); openPalette(true); }
     else if (mod && k === 'n') { e.preventDefault(); newNote(); }
     else if (mod && k === 'd') { e.preventDefault(); dailyNote(); }
@@ -675,7 +875,7 @@
     else if (mod && e.key === '\\') { e.preventDefault(); commands.find((c) => c.name === 'Toggle right panel').run(); }
     else if (mod && k === 's') { e.preventDefault(); flushSave(); }
     else if (mod && e.key === ',') { e.preventDefault(); openSettings(); }
-    else if (e.key === 'Escape') { $('#palette').hidden = true; closeDialog(); }
+    else if (e.key === 'Escape') { if ($('#palette').hidden && $('#dialog').hidden) toggleFocus(false); $('#palette').hidden = true; closeDialog(); }
     else if (!$('#galaxyView').hidden && document.activeElement === document.body && !mod) {
       if (e.key === ' ') { e.preventDefault(); $('#gxPause').click(); }
       else if (k === 'c') $('#gxCine').click();
@@ -750,6 +950,9 @@
   }, 30000);
   window.addEventListener('blur', () => { if (localStorage.getItem('orrery.shield') === '1' && !$('#app').hidden) $('#shield').hidden = false; });
   window.addEventListener('focus', () => ($('#shield').hidden = true));
+  // background frame cap (on unless turned off in Settings); applies to the lock-screen galaxy too
+  function applyBgFps() { Galaxy.bgFps = localStorage.getItem('orrery.bgfps') === '0' ? 0 : 15; }
+  applyBgFps();
 
   // ---------- boot ----------
   // First run: the terms of use must be accepted before any vault can be created or opened.

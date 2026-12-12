@@ -63,6 +63,7 @@
       <button id="newNoteBtn" title="New note (Ctrl+N)">＋ Note</button>
       <button id="dailyBtn" title="Today's daily note (Ctrl+D)">☀ Daily</button>
       <button id="galaxyBtn" title="Galaxy (Ctrl+G)">✦ Galaxy</button>
+      <button id="tasksBtn" title="All tasks (Ctrl+Shift+T)">☑ Tasks <span id="taskBadge" class="badge-n" hidden></span></button>
     </div>
     <input id="search" type="search" placeholder="Search…  tag:x  &quot;phrase&quot;" autocomplete="off">
     <div id="tree" class="tree"></div>
@@ -91,6 +92,7 @@
         <div class="seg" id="modeSeg">
           <button data-mode="edit">Edit</button><button data-mode="split">Split</button><button data-mode="read">Read</button>
         </div>
+        <button class="icon" id="focusBtn" title="Focus mode (Ctrl+Shift+F)">⤢</button>
         <button class="icon" id="pinBtn" title="Pin">☆</button>
         <button class="icon" id="delBtn" title="Move to trash">🗑</button>
       </div>

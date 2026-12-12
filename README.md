@@ -80,7 +80,7 @@ There is **no PIN recovery**. Vaults only open on this PC under this Windows acc
 
 ## Galaxy
 
-- **Sun:** the vault topic.
+- **Sun:** the vault topic, a ray-traced black hole that bends the light of everything behind it. Notes keep a respectful distance from it.
 - **Stars:** notes. Size grows with length, and colour comes from the first tag.
 - **Planets:** each note's `##` sections. **Moons:** its `###` sub-sections.
 - **Sub-systems:** a note with a parent orbits its parent's star (set the parent in the note bar, or drag a note onto another in the sidebar). Nesting can go any depth.
@@ -92,11 +92,19 @@ There is **no PIN recovery**. Vaults only open on this PC under this Windows acc
 
 Wikilinks with `[[` autocomplete (a missing link creates the note when clicked), renaming that rewrites links, backlinks and unlinked mentions, tags, full-text search (`tag:x`, `"exact phrase"`), split, edit and read modes, task checkboxes you can click, callouts (`> [!note]`), tables, daily notes, pins, trash with restore and permanent delete, encrypted version history with restore, a command palette (Ctrl+P), a quick switcher (Ctrl+O), drag-and-drop `.md` import, export, multiple vaults and a privacy shield that blurs the window when it loses focus.
 
-Shortcuts: Ctrl+N new note, Ctrl+D daily note, Ctrl+G galaxy, Ctrl+E switch mode, Ctrl+L lock, Ctrl+, settings, Ctrl+\ right panel.
+**Tasks.** Every `- [ ]` checkbox in every note is collected in one Tasks view (Ctrl+Shift+T), grouped into Overdue, Today, Next 7 days, Later and No due date, and you can tick them from there. Give a task a due date with `@2026-12-20`, or type `@today`, `@tomorrow` or `@friday` and it turns into the date. The quick-add box puts new tasks in today's daily note, and unfinished tasks from your last daily note move into today's automatically. The Tasks button shows how many are due today or overdue.
+
+**Templates.** Ctrl+Shift+N starts a note from a template: meeting notes, journal entry, to-do list, project, weekly review, book or article, or recipe. Tag any note `#template` to add your own; `{{title}}`, `{{date}}`, `{{date:long}}`, `{{time}}` and `{{weekday}}` are filled in.
+
+**Writing.** Focus mode (Ctrl+Shift+F) hides everything but the page. Print or save a note as PDF from the command palette. The quick switcher (Ctrl+O) lists your most recently edited notes first, and the status bar shows reading time.
+
+Shortcuts: Ctrl+N new note, Ctrl+Shift+N from template, Ctrl+D daily note, Ctrl+Shift+T tasks, Ctrl+G galaxy, Ctrl+E switch mode, Ctrl+Shift+F focus mode, Ctrl+L lock, Ctrl+, settings, Ctrl+\ right panel. In the editor: Ctrl+Enter tick or add a checkbox, Ctrl+K link, Ctrl+B bold, Ctrl+I italic, Ctrl+Shift+H highlight, Ctrl+; today's date, Alt+↑/↓ move a line.
+
+**Power.** While Orrery isn't the active window, the galaxy drops to 15 frames a second to save battery and GPU (Settings › Save power in the background).
 
 ## Claude bridge (no API key)
 
-Claude connects through MCP or the CLI (`node cli.js overview`), so no API key is needed. The bridge reads a per-run random token from `OrreryVaults\.bridge.json` and talks only to the local app. With *Auto-summaries* on (Settings), Orrery uses your own Claude Code login (`claude -p`, Haiku) to write short note summaries in the background.
+Claude connects through MCP or the CLI (`node cli.js overview`), so no API key is needed. Claude can also see your to-do list (`orrery_tasks`, or `node cli.js tasks`) and writes due dates the way the Tasks view reads them. The bridge reads a per-run random token from `OrreryVaults\.bridge.json` and talks only to the local app. With *Auto-summaries* on (Settings), Orrery uses your own Claude Code login (`claude -p`, Haiku) to write short note summaries in the background.
 
 ### Why reading is cheap
 

@@ -14,7 +14,7 @@ if (!postject) throw new Error('Usage: node build.js <output.exe> <postject cli.
 const dist = path.join(__dirname, 'dist');
 fs.mkdirSync(dist, { recursive: true });
 
-const MODULES = ['lib/crypto.js', 'lib/device.js', 'lib/digest.js', 'lib/guide.js', 'lib/terms.js', 'lib/vault.js', 'lib/bridge.js', 'lib/autosum.js', 'lib/client.js', 'server.js', 'mcp.js', 'cli.js'];
+const MODULES = ['lib/crypto.js', 'lib/device.js', 'lib/digest.js', 'lib/guide.js', 'lib/terms.js', 'lib/vault.js', 'lib/tasks.js', 'lib/bridge.js', 'lib/autosum.js', 'lib/client.js', 'server.js', 'mcp.js', 'cli.js'];
 const assets = {};
 for (const f of fs.readdirSync(path.join(__dirname, 'public'))) assets['/' + f] = fs.readFileSync(path.join(__dirname, 'public', f), 'utf8');
 

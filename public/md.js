@@ -21,6 +21,7 @@
       .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/__([^_]+)__/g, '<strong>$1</strong>')
       .replace(/(^|[^*])\*([^*\s][^*]*)\*/g, '$1<em>$2</em>').replace(/(^|\W)_([^_\s][^_]*)_(?=\W|$)/g, '$1<em>$2</em>')
       .replace(/~~([^~]+)~~/g, '<del>$1</del>').replace(/==([^=]+)==/g, '<mark>$1</mark>'));
+    s = text(s, (t0) => t0.replace(/(^|\s)(?:@|due:\s?|📅\s?)(\d{4}-\d{2}-\d{2})\b/gu, (_, pre, d) => `${pre}<span class="due" data-due="${d}">${d}</span>`));
     s = s.replace(/\u0001([^\u0001<>]*)\u0001/g, (_, t) => `<span class="tag" data-tag="${t.toLowerCase()}">#${t}</span>`);
     s = s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
     return s;

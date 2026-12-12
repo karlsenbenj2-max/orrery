@@ -243,3 +243,51 @@ html.desktop #terms { top: 36px; }
 .terms-check.locked { opacity: 0.45; cursor: default; }
 .terms-text h2 { margin-top: 20px; }
 .pin-input::placeholder { letter-spacing: normal; font-size: 14px; color: var(--muted); }
+
+/* ---------- tasks, due dates, templates, focus mode, print ---------- */
+.actions { grid-template-columns: repeat(2, 1fr); }
+#tasksBtn { position: relative; }
+.badge-n { display: inline-block; min-width: 17px; padding: 0 5px; margin-left: 3px; border-radius: 99px; background: #e8705a; color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; vertical-align: 1px; }
+.due { display: inline-block; font-size: .8em; padding: 0 7px; border-radius: 99px; background: rgba(255,255,255,0.07); color: #cfcad2; white-space: nowrap; vertical-align: 1px; }
+.due.soon { background: rgba(238,181,106,0.14); color: #f0c98f; }
+.due.today { background: rgba(238,181,106,0.28); color: #ffe0b0; font-weight: 600; }
+.due.overdue { background: rgba(232,112,90,0.22); color: #ff9d8a; font-weight: 600; }
+.tk-add { width: 100%; font-size: 15px; padding: 10px 12px; margin-top: 6px; }
+.tk-help { font-size: 12px; margin: 6px 2px 0; }
+.tk { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 8px; }
+.tk:hover { background: rgba(255,255,255,0.04); }
+.tk input { flex: none; width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.tk-text { flex: 1; min-width: 0; }
+.tk-text a.wikilink { color: #e9c48d; cursor: pointer; }
+.tk-text .tag { color: #ffcf8a; }
+.tk.done .tk-text { color: var(--muted); text-decoration: line-through; }
+.tk-note { flex: none; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted) !important; }
+.tk-note:hover { color: var(--accent2) !important; }
+.tpl-title { width: 100%; font-size: 15px; padding: 10px 12px; margin: 8px 0 12px; }
+.tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.tpl { display: grid; grid-template-columns: 30px 1fr; grid-template-rows: auto auto; column-gap: 8px; text-align: left; padding: 10px 12px; border-radius: 10px; }
+.tpl-ic { grid-row: span 2; font-size: 20px; align-self: center; }
+.tpl small { color: var(--muted); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* focus mode: just you and the page */
+#app.focus, #app.focus.no-right, #app.focus.hide-right { grid-template-columns: 0 1fr 0; }
+#app.focus #left, #app.focus #right { display: none !important; }
+#app.focus .note-bar > :not(#titleInput):not(#focusBtn) { display: none; }
+#app.focus .note-bar { border-bottom-color: transparent; justify-content: center; }
+#app.focus .title-input { flex: 0 1 760px; text-align: left; }
+#app.focus #editor, #app.focus #preview { padding-left: max(28px, calc(50% - 390px)); padding-right: max(28px, calc(50% - 390px)); }
+#app.focus .panes.split { grid-template-columns: 1fr; } #app.focus .panes.split #preview { display: none; }
+#app.focus .status { opacity: .5; }
+#focusBtn { font-size: 15px; }
+
+/* print / save as PDF: only the note */
+#printView { display: none; }
+@media print {
+  html, body { overflow: visible !important; height: auto !important; background: #fff !important; color: #111 !important; }
+  body > *:not(#printView) { display: none !important; }
+  #printView { display: block; max-width: none; color: #111; font-size: 12pt; }
+  #printView h1, #printView h2, #printView h3 { color: #111 !important; background: none !important; -webkit-text-fill-color: #111; }
+  #printView a, #printView .tag, #printView a.wikilink { color: #8a5a1c !important; border: none; }
+  #printView pre, #printView code, #printView blockquote, #printView .callout, #printView th { background: #f4f1ec !important; color: #111 !important; border-color: #ddd !important; }
+  #printView .due { background: #f1e6d4 !important; color: #6b4310 !important; }
+}

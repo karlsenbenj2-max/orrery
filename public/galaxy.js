@@ -219,8 +219,10 @@
         for (const s of members) {
           const Q = rand(hash(s.note.id));
           let x = cx + gauss(Q) * sig, y = cy + gauss(Q) * sig * 0.85, z = cz + gauss(Q) * sig;
-          const d = Math.hypot(x, y, z), min = this.holeR * 4.5;
-          if (d < min) { const k = (min + Q() * Rc * 0.1) / (d || 1); x *= k; y *= k; z *= k; }
+          // star systems keep clear of the black hole: nothing inside its disc, dust and the strongest
+          // lensing. Anything that would land closer is spread out just beyond, keeping its direction.
+          const d = Math.hypot(x, y, z), min = this.holeR * 7 + s.ext;
+          if (d < min) { const k = (min + (d / min) * Rc * 0.14 + Q() * Rc * 0.04) / (d || 1); x *= k; y *= k; z *= k; }
           s.lx = x; s.lz = z; s.y0 = y; s.orbit = Math.hypot(x, z); s.phase = Math.atan2(z, x);
         }
         return { name, members, count: members.reduce((a, s) => a + total(s), 0), x: cx, y: cy, z: cz,
@@ -415,8 +417,11 @@
 
     loop(now) {
       if (!this.running) return;
+      // power saving: while Orrery isn't the active window, draw at most Galaxy.bgFps frames a second
+      const slow = Galaxy.bgFps > 0 && !document.hasFocus();
+      if (slow && now - this.last < 1000 / Galaxy.bgFps - 4) { requestAnimationFrame(this.loop); return; }
       const dt = Math.min(0.1, (now - this.last) / 1000); this.last = now;
-      if (dt > 0) this.fps += (1 / dt - this.fps) * 0.05;
+      if (dt > 0 && !slow) this.fps += (1 / dt - this.fps) * 0.05; // throttled frames don't count against the black hole's quality
       // adaptive quality for the ray-traced black hole: trade resolution for smoothness on slower GPUs
       this.lq = this.lq || 1;
       if (this.fps < 45 && this.lq > 0.5) this.lq = Math.max(0.5, this.lq - 0.01); else if (this.fps > 58 && this.lq < 1) this.lq = Math.min(1, this.lq + 0.004);
@@ -664,6 +669,8 @@
       const cand = [];
       for (const b of order) {
         if (b.kind === 'hole' || (dimOf(b) < 1 && b !== hov && !(b.kind === 'star' && b.note.id === sel))) continue;
+        // hidden behind the black hole's shadow: no label floating on the black
+        if (hole && b.sz > hole.sz && Math.hypot(b.sx - hole.sx, b.sy - hole.sy) < this.holeR * hole.ss * 1.5) continue;
         const r = b.r * b.ss;
         const must = b === hov || (b.kind === 'star' && b.note.id === sel);
         if (must || (b.kind === 'star' && r > 6) || (b.kind === 'planet' && r > 4) || (b.kind === 'moon' && r > 3)) cand.push({ b, r, must });
@@ -702,7 +709,7 @@
     discTex() {
       if (this._disc) return this._disc;
       if (Galaxy._discShared) return (this._disc = Galaxy._discShared); // one copy for every view
-      const S = 900, ext = 4.25, Nz = makeNoise(4242), Nf = makeNoise(777);
+      const S = 1500, ext = 4.25, Nz = makeNoise(4242), Nf = makeNoise(777);
       const rings = [0, 1, 2].map(() => { const c = document.createElement('canvas'); c.width = c.height = S; const g = c.getContext('2d'); return { c, g, img: g.createImageData(S, S) }; });
       const col = (t) => t < 0.35 ? [255, 246 - t / 0.35 * 50, 228 - t / 0.35 * 110] : t < 0.7 ? [255, 196 - (t - 0.35) / 0.35 * 70, 118 - (t - 0.35) / 0.35 * 63] : [255 - (t - 0.7) / 0.3 * 70, 126 - (t - 0.7) / 0.3 * 56, 55 - (t - 0.7) / 0.3 * 30];
       for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
@@ -794,7 +801,7 @@
         if (!gl) return null;
         const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
         const p = gl.createProgram();
-        gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 a; varying vec2 v; void main(){ v = vec2(a.x, -a.y); gl_Position = vec4(a, 0.0, 1.0); }'));
+        gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 a; uniform vec4 sub; varying vec2 v; void main(){ v = mix(sub.xy, sub.zw, (vec2(a.x, -a.y) + 1.0) * 0.5); gl_Position = vec4(a, 0.0, 1.0); }'));
         gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `precision highp float; varying vec2 v;
           uniform sampler2D src, r0, r1, r2;
           uniform float rs, es2, f0, px, gr, Rl, foc, k2, tm, ext, pxb;
@@ -876,7 +883,7 @@
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         const u = (n) => gl.getUniformLocation(p, n);
-        const U = {}; for (const n of ['rs', 'es2', 'f0', 'px', 'pxb', 'gr', 'Rl', 'foc', 'k2', 'tm', 'ext', 'cam', 'rgt', 'upv', 'fwd', 'wr', 'off']) U[n] = u(n);
+        const U = {}; for (const n of ['rs', 'es2', 'f0', 'px', 'pxb', 'gr', 'Rl', 'foc', 'k2', 'tm', 'ext', 'cam', 'rgt', 'upv', 'fwd', 'wr', 'off', 'sub']) U[n] = u(n);
         gl.uniform1i(u('src'), 0); gl.uniform1i(u('r0'), 1); gl.uniform1i(u('r1'), 2); gl.uniform1i(u('r2'), 3);
         this._gll = { c, gl, U, tex, ringTex: null };
       } catch (e) { console.warn('lens: WebGL unavailable, using CPU', e); this._gll = null; }
@@ -898,7 +905,11 @@
       const Sd = clamp(Math.ceil(8.5 * Math.hypot(ux, uy) * Math.min(dpr, 2)) >> 5 << 5, 64, 1024), DL = rt ? null : this.buildDisc(Sd, phi, R >= 2.5 ? edge : 0);
       if (R >= 2.5) {
         // 1 · lens everything behind (scene + far half of the disc), at full screen resolution
-        const GL = GLx, Rl = R * 6, N = GL ? clamp(Math.round(Rl * 2 * Math.min(dpr, 2) * (this.lq || 1)) >> 4 << 4, 64, 1600) : clamp(Math.round(Rl * 2 * Math.min(dpr, 1.5) * 0.8) & ~1, 64, 520), k = N / (2 * Rl);
+        // Weak lensing of everything behind the hole. For a far source the Einstein radius is sqrt(2/D)
+        // radians (D = camera distance in Schwarzschild radii); relative to the shadow that's sqrt(2D)/2.598,
+        // so light is bent well outside the shadow, as it really is. Kept within a sensible range on screen.
+        const Dc = camD / (this.holeR / 2.598), eR = R * clamp(Math.sqrt(2 * Math.max(Dc, 1)) / 2.598, 1.15, 2.4);
+        const GL = GLx, Rl = Math.max(R * 6, eR * 3.4), N = GL ? clamp(Math.round(Rl * 2 * Math.min(dpr, 2) * (this.lq || 1)) >> 4 << 4, 64, 1600) : clamp(Math.round(Rl * 2 * Math.min(dpr, 1.5) * 0.8) & ~1, 64, 520), k = N / (2 * Rl);
         if (!this._lens || this._lens.N !== N) {
           const mk = () => { const c = document.createElement('canvas'); c.width = c.height = N; return c; };
           const src = mk(), dst = mk(), dg = dst.getContext('2d');
@@ -917,12 +928,18 @@
         let out;
         if (GL) {
           const gl = GL.gl;
-          if (GL.c.width !== N) { GL.c.width = GL.c.height = N; }
-          gl.viewport(0, 0, N, N);
+          // only the part of the patch that's on screen, at up to full screen resolution
+          var vx0 = Math.max(0, x - Rl), vy0 = Math.max(0, y - Rl), vx1 = Math.min(this.w, x + Rl), vy1 = Math.min(this.h, y + Rl);
+          if (vx1 - vx0 < 1 || vy1 - vy0 < 1) return;
+          const budget = 2.6e6 * (this.lq || 1), want = (vx1 - vx0) * (vy1 - vy0) * dpr * dpr, q = dpr * Math.min(1, Math.sqrt(budget / want));
+          const ow = Math.max(16, Math.min(4096, Math.round((vx1 - vx0) * q))), oh = Math.max(16, Math.min(4096, Math.round((vy1 - vy0) * q)));
+          if (GL.c.width !== ow || GL.c.height !== oh) { GL.c.width = ow; GL.c.height = oh; }
+          gl.viewport(0, 0, ow, oh);
+          gl.uniform4f(GL.U.sub, (vx0 - x) / Rl, (vy0 - y) / Rl, (vx1 - x) / Rl, (vy1 - y) / Rl);
           gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GL.tex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, Lz.src);
-          const U = GL.U; gl.uniform1f(U.rs, 1 / 6); gl.uniform1f(U.es2, (0.84 / 6) ** 2); gl.uniform1f(U.f0, 0.45); gl.uniform1f(U.px, 2 / N);
+          const U = GL.U; gl.uniform1f(U.rs, 1 / 6); gl.uniform1f(U.es2, (eR / Rl) ** 2); gl.uniform1f(U.f0, 0.45); gl.uniform1f(U.px, (vx1 - vx0) / Rl / ow);
           gl.uniform1f(U.gr, rt ? 1 : 0);
           if (rt) {
             const D = this.discTex();
@@ -940,7 +957,7 @@
             gl.uniform3f(U.cam, B.px / rsW, B.py / rsW, B.pz / rsW);
             gl.uniform3f(U.rgt, B.rx, 0, B.rz); gl.uniform3f(U.upv, B.ux, B.uy, B.uz); gl.uniform3f(U.fwd, B.fx, B.fy, B.fz);
             gl.uniform2f(U.off, x - this.w / 2, y - this.h / 2); gl.uniform1f(U.Rl, Rl); gl.uniform1f(U.foc, this.f);
-            gl.uniform1f(U.k2, 1 / 2.598); gl.uniform1f(U.pxb, (2.598 / R) * (Rl * 2 / N) * 1.2); gl.uniform1f(U.tm, this.t); gl.uniform1f(U.ext, D.ext);
+            gl.uniform1f(U.k2, 1 / 2.598); gl.uniform1f(U.pxb, (2.598 / R) * ((vx1 - vx0) / ow) * 1.2); gl.uniform1f(U.tm, this.t); gl.uniform1f(U.ext, D.ext);
             gl.uniform3f(U.wr, D.rings[0].w, D.rings[1].w, D.rings[2].w);
           }
           gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
@@ -960,7 +977,7 @@
         Lz.dg.putImageData(Lz.out, 0, 0); out = Lz.dst;
         }
         g.save(); g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1; g.imageSmoothingQuality = 'high';
-        g.drawImage(out, x - Rl, y - Rl, Rl * 2, Rl * 2);
+        if (GL) g.drawImage(out, vx0, vy0, vx1 - vx0, vy1 - vy0); else g.drawImage(out, x - Rl, y - Rl, Rl * 2, Rl * 2);
         g.restore();
       }
       // flat part of the far half, then the shadow over it (the ray tracer already did all of this)
@@ -1261,5 +1278,6 @@
   };
 
   Galaxy.colorOf = colorOf;
+  Galaxy.bgFps = 15;
   window.Galaxy = Galaxy;
 })();

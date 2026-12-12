@@ -104,6 +104,21 @@ const D = require('./lib/digest');
     const ov = B.overview(v);
     console.log('\n--- overview ---\n' + ov + '\n--- digest ---\n' + B.read(v, 'Photosynthesis') + '\n');
     assert(ov.includes('Avian magnetoreception'));
+    // tasks across the vault: due dates, ticking by number, and refusing a stale tick
+    const T = require('./lib/tasks');
+    const p = T.parse('- [ ] buy milk @2026-12-20\n* [x] done thing\n  - [ ] nested due:2026-12-01\nplain - [ ] not a task\n- [ ] 📅 2026-12-05 bills');
+    assert.deepEqual(p.map((t) => [t.idx, t.done, t.due]), [[0, false, '2026-12-20'], [1, true, null], [2, false, '2026-12-01'], [3, false, '2026-12-05']]);
+    const tn = v.create({ title: 'Chores', body: '# Chores\r\n- [ ] later @2027-01-02\r\n- [ ] soon @2026-01-01\r\n- [ ] whenever' });
+    const tl = T.list(v).filter((x) => x.note === tn.id);
+    assert.deepEqual(tl.map((x) => x.text), ['soon @2026-01-01', 'later @2027-01-02', 'whenever'], 'tasks sorted soonest first, undated last');
+    assert(!T.list(v).some((x) => x.note === v.index.guide), 'guide tasks must not be listed');
+    T.set(v, tn.id, 1, true, 'soon @2026-01-01');
+    assert(/- \[x\] soon/.test(v.body(tn.id)) && /- \[ \] later/.test(v.body(tn.id)));
+    assert.throws(() => T.set(v, tn.id, 0, true, 'something else'), /changed since/);
+    assert.throws(() => T.set(v, tn.id, 9, true), /changed since/);
+    assert.throws(() => T.set(v, v.index.guide, 0, true), /read-only/);
+    assert.equal(T.list(v).filter((x) => x.note === tn.id).length, 2);
+    v.remove(tn.id); v.purge(tn.id);
     // trash / restore / purge
     v.remove(b.id); assert(!v.meta(b.id)); v.restore(b.id); assert(v.meta(b.id));
     // password change keeps data
