@@ -45,10 +45,10 @@ h1, h2, h3 { margin: 0; }
 .meter i { display: block; height: 100%; width: 0; transition: width .2s, background .2s; }
 
 /* app layout */
-#app { position: fixed; inset: 0; display: grid; grid-template-columns: 270px 1fr 300px; }
-#app.no-right { grid-template-columns: 270px 1fr 0; }
+#app { --lw: 270px; position: fixed; inset: 0; display: grid; grid-template-columns: var(--lw) 1fr 300px; }
+#app.no-right { grid-template-columns: var(--lw) 1fr 0; }
 #app.no-right #right, #app.hide-right #right { display: none; }
-#app.hide-right { grid-template-columns: 270px 1fr 0; }
+#app.hide-right { grid-template-columns: var(--lw) 1fr 0; }
 #left, #right { display: flex; flex-direction: column; min-height: 0; border-width: 0 1px; z-index: 2; }
 #left { padding: 12px; gap: 10px; }
 .vault-head { display: flex; justify-content: space-between; align-items: center; }
@@ -177,9 +177,10 @@ pre.claude { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: rgba
 ::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: rgba(255,232,200,0.18); border-radius: 9px; } ::-webkit-scrollbar-track { background: transparent; }
 
 @media (max-width: 1150px) {
-  #app, #app.no-right { grid-template-columns: 230px 1fr 0; }
+  #app { --lw: 230px; }
+  #app, #app.no-right { grid-template-columns: var(--lw) 1fr 0; }
   #right { display: none; }
-  #app.show-right:not(.no-right) { grid-template-columns: 230px 1fr 280px; }
+  #app.show-right:not(.no-right) { grid-template-columns: var(--lw) 1fr 280px; }
   #app.show-right:not(.no-right) #right { display: flex; }
   .note-bar { flex-wrap: wrap; } .title-input { font-size: 17px; flex-basis: 140px; }
   #parentSel { max-width: 130px; }
@@ -284,3 +285,15 @@ html.desktop #terms { top: 36px; }
   #printView pre, #printView code, #printView blockquote, #printView .callout, #printView th { background: #f4f1ec !important; color: #111 !important; border-color: #ddd !important; }
   #printView .due { background: #f1e6d4 !important; color: #6b4310 !important; }
 }
+
+/* closable sidebar: ‹ in its header closes it, a slim › tab on the left edge brings it back */
+#app.hide-left { --lw: 0px; }
+#app.hide-left #left { display: none; }
+.side-close { font-size: 20px; line-height: 1; padding: 2px 8px 4px; }
+.side-open { display: none; position: absolute; left: 0; top: 50%; transform: translateY(-50%); z-index: 5; width: 22px; height: 64px; padding: 0;
+  border-radius: 0 10px 10px 0; border-left: none; font-size: 20px; line-height: 1; color: var(--muted); }
+.side-open:hover { color: var(--text, #fff); }
+#app.hide-left:not(.focus) .side-open { display: block; }
+
+/* each panel keeps its own column, so hiding one never shifts the others into its (zero-width) slot */
+#left { grid-column: 1; grid-row: 1; } #main { grid-column: 2; grid-row: 1; } #right { grid-column: 3; grid-row: 1; }

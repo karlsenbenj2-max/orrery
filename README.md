@@ -98,6 +98,8 @@ Wikilinks with `[[` autocomplete (a missing link creates the note when clicked),
 
 **Writing.** Focus mode (Ctrl+Shift+F) hides everything but the page. Print or save a note as PDF from the command palette. The quick switcher (Ctrl+O) lists your most recently edited notes first, and the status bar shows reading time.
 
+Close the sidebar with the ‹ arrow at its top (Ctrl+Shift+\\); the › tab on the left edge brings it back.
+
 Shortcuts: Ctrl+N new note, Ctrl+Shift+N from template, Ctrl+D daily note, Ctrl+Shift+T tasks, Ctrl+G galaxy, Ctrl+E switch mode, Ctrl+Shift+F focus mode, Ctrl+L lock, Ctrl+, settings, Ctrl+\ right panel. In the editor: Ctrl+Enter tick or add a checkbox, Ctrl+K link, Ctrl+B bold, Ctrl+I italic, Ctrl+Shift+H highlight, Ctrl+; today's date, Alt+↑/↓ move a line.
 
 **Power.** While Orrery isn't the active window, the galaxy drops to 15 frames a second to save battery and GPU (Settings › Save power in the background).

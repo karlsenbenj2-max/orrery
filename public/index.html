@@ -55,7 +55,7 @@
   <aside id="left" class="glass">
     <div class="vault-head">
       <button class="vault-name" id="switchVault" title="Switch vault"><span class="dot"></span><span id="vaultLabel"></span></button>
-      <button class="icon" id="lockBtn" title="Lock (Ctrl+L)">🔒</button>
+      <span class="row"><button class="icon" id="lockBtn" title="Lock (Ctrl+L)">🔒</button><button class="icon side-close" id="sideClose" title="Close sidebar (Ctrl+Shift+\)" aria-label="Close sidebar">‹</button></span>
     </div>
     <div class="actions">
       <button id="newNoteBtn" title="New note (Ctrl+N)">＋ Note</button>
@@ -102,6 +102,7 @@
     </div>
   </main>
 
+  <button class="side-open glass" id="sideOpen" title="Open sidebar (Ctrl+Shift+\)" aria-label="Open sidebar">›</button>
   <aside id="right" class="glass">
     <div class="tabs" id="rtabs">
       <button data-tab="outline" class="on">Outline</button><button data-tab="links">Links</button><button data-tab="claude">Claude view</button><button data-tab="history">History</button>

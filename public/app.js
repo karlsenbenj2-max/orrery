@@ -797,6 +797,13 @@
     try { window.print(); } finally { setTimeout(() => box.remove(), 500); }
   }
   async function lockAll() { await flushSave(); await api('POST', '/api/lock', { vault: S.vault }).catch(() => { }); toLock(); }
+  // sidebar open / closed, remembered between sessions
+  function toggleSide(open) {
+    const hide = open === undefined ? !$('#app').classList.contains('hide-left') : !open;
+    $('#app').classList.toggle('hide-left', hide); localStorage.setItem('orrery.sideHidden', hide ? '1' : '0');
+  }
+  $('#sideClose').onclick = () => toggleSide(false); $('#sideOpen').onclick = () => toggleSide(true);
+  if (localStorage.getItem('orrery.sideHidden') === '1') $('#app').classList.add('hide-left');
   $('#newNoteBtn').onclick = () => newNote(); $('#dailyBtn').onclick = dailyNote; $('#lockBtn').onclick = lockAll;
   $('#switchVault').onclick = async () => { await flushSave(); showLock(); };
 
@@ -813,6 +820,7 @@
     { name: 'Settings', key: 'Ctrl+,', run: openSettings },
     { name: 'What Claude sees (vault overview)', run: vaultOverview },
     { name: 'Toggle edit / split / read', key: 'Ctrl+E', run: () => setMode(S.mode === 'edit' ? 'split' : S.mode === 'split' ? 'read' : 'edit') },
+    { name: 'Toggle sidebar', key: 'Ctrl+Shift+\\', run: () => toggleSide() },
     { name: 'Toggle right panel', key: 'Ctrl+\\', run: () => $('#app').classList.toggle(innerWidth <= 1150 ? 'show-right' : 'hide-right') },
     { name: 'Pause / play orbits', key: 'Space', run: () => $('#gxPause').click() },
     { name: 'Cinematic camera orbit', key: 'C', run: () => $('#gxCine').click() },
@@ -859,6 +867,7 @@
     else if (mod && k === 'g') { e.preventDefault(); showGalaxy(); }
     else if (mod && k === 'l') { e.preventDefault(); lockAll(); }
     else if (mod && k === 'e') { e.preventDefault(); if (S.cur) setMode(S.mode === 'edit' ? 'split' : S.mode === 'split' ? 'read' : 'edit'); }
+    else if (mod && e.shiftKey && (e.key === '|' || e.code === 'Backslash')) { e.preventDefault(); toggleSide(); }
     else if (mod && e.key === '\\') { e.preventDefault(); commands.find((c) => c.name === 'Toggle right panel').run(); }
     else if (mod && k === 's') { e.preventDefault(); flushSave(); }
     else if (mod && e.key === ',') { e.preventDefault(); openSettings(); }
