@@ -28,11 +28,7 @@
   };
 
   const STAR_FORM = 3200, PLANET_FORM = 1600, GLIDE = 1400; // ms
-  // real stellar colours (hot blue-white → cool orange), fixed per note; mostly white and gold
-  const STAR_COLS = [[0.14, '168,198,255'], [0.44, '236,242,255'], [0.7, '255,238,210'], [0.9, '255,206,148'], [1, '255,170,112']];
-  const colorOf = (n) => { const u = (hash(n.id + '*') % 10000) / 10000; return STAR_COLS.find((c) => u < c[0])[1]; };
-  // soft, lumpy nebula tints for tag clusters
-  const NEB_COLS = ['238,160,82', '120,150,255', '214,110,170', '96,200,196', '255,200,120', '160,120,240', '240,120,96', '130,210,150'];
+  const colorOf = () => '236,238,244'; // monochrome universe
   const GALAXY_PERIOD = 260, MAX_LABELS = 90, MAX_CLUSTERS = 8;
 
   class Galaxy {
@@ -95,41 +91,14 @@
       this.backdrop = cv;
     }
 
-    // glow sprite: white-hot centre fading through the star's own colour (one cached sprite per colour)
-    starSprite(col = '235,240,255') {
-      const key = 'star' + col;
-      if (this.sprites.has(key)) return this.sprites.get(key);
+    starSprite() {
+      if (this.sprites.has('star')) return this.sprites.get('star');
       const s = document.createElement('canvas'); s.width = s.height = 64;
       const g = s.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-      gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.08, 'rgba(255,255,255,0.9)'); gr.addColorStop(0.2, `rgba(${col},0.42)`);
-      gr.addColorStop(0.45, `rgba(${col},0.1)`); gr.addColorStop(1, `rgba(${col},0)`);
+      gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.1, 'rgba(255,255,255,0.85)'); gr.addColorStop(0.25, 'rgba(235,240,255,0.22)');
+      gr.addColorStop(0.55, 'rgba(220,228,255,0.05)'); gr.addColorStop(1, 'rgba(220,228,255,0)');
       g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-      this.sprites.set(key, s); return s;
-    }
-    // wide, faint bloom around bright stars
-    bloomSprite(col) {
-      const key = 'bloom' + col;
-      if (this.sprites.has(key)) return this.sprites.get(key);
-      const s = document.createElement('canvas'); s.width = s.height = 64;
-      const g = s.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
-      gr.addColorStop(0, `rgba(${col},0.55)`); gr.addColorStop(0.3, `rgba(${col},0.16)`); gr.addColorStop(1, `rgba(${col},0)`);
-      g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
-      this.sprites.set(key, s); return s;
-    }
-    // lumpy coloured nebula for a cluster
-    nebulaSprite(col, seed) {
-      const key = 'neb' + col + seed;
-      if (this.sprites.has(key)) return this.sprites.get(key);
-      const S = 256, s = document.createElement('canvas'); s.width = s.height = S;
-      const g = s.getContext('2d'), R = rand(seed);
-      g.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 26; i++) {
-        const d = Math.pow(R(), 0.8) * S * 0.28, th = R() * TAU, x = S / 2 + Math.cos(th) * d, y = S / 2 + Math.sin(th) * d * 0.7, r = S * (0.08 + R() * 0.2);
-        const gr = g.createRadialGradient(x, y, 0, x, y, r), a = 0.15 + R() * 0.25, c2 = R() < 0.3 ? '255,236,214' : col;
-        gr.addColorStop(0, `rgba(${c2},${a})`); gr.addColorStop(1, `rgba(${c2},0)`);
-        g.fillStyle = gr; g.fillRect(0, 0, S, S);
-      }
-      this.sprites.set(key, s); return s;
+      this.sprites.set('star', s); return s;
     }
 
     // ---------- model ----------
@@ -254,7 +223,7 @@
           if (d < min) { const k = (min + Q() * Rc * 0.1) / (d || 1); x *= k; y *= k; z *= k; }
           s.lx = x; s.lz = z; s.y0 = y; s.orbit = Math.hypot(x, z); s.phase = Math.atan2(z, x);
         }
-        return { name, members, count: members.reduce((a, s) => a + total(s), 0), x: cx, y: cy, z: cz, sig, neb: NEB_COLS[hash(name) % NEB_COLS.length], nseed: hash(name) & 0xffff,
+        return { name, members, count: members.reduce((a, s) => a + total(s), 0), x: cx, y: cy, z: cz,
           orbit: Math.hypot(cx, cz), phase: Math.atan2(cz, cx) };
       });
       // label sits where the cluster's notes actually are
@@ -539,17 +508,6 @@
 
       g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
       this.drawDust(g, Math.max(0.35, near));
-      // a coloured nebula glowing behind each tag cluster
-      g.globalCompositeOperation = 'lighter';
-      for (const cl of this.clusters) {
-        const a = cl.phase + this.G;
-        if (!this.proj(Math.cos(a) * cl.orbit, cl.y, Math.sin(a) * cl.orbit)) continue;
-        const sz = cl.sig * 5.2 * p.s; if (sz < 6) continue;
-        const fade = smooth(0.15, 0.9, this.w / sz); if (fade < 0.02 || !this.onScreen(p, sz / 2)) continue;
-        g.globalAlpha = 0.27 * fade * (this.highlight ? 0.35 : 1); g.imageSmoothingQuality = 'high';
-        g.drawImage(this.nebulaSprite(cl.neb, cl.nseed), p.x - sz / 2, p.y - sz * 0.42, sz, sz * 0.84);
-      }
-      g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
 
       const hl = this.highlight, sel = this.selected, hov = this.hover;
       const dimOf = (b) => (hl && !hl.has(this.starOf(b).note.id) ? 0.12 : 1);
@@ -575,10 +533,10 @@
         if ((A.x - Bb.x) ** 2 + (A.y - Bb.y) ** 2 + (A.z - Bb.z) ** 2 > longD2) { far.push(A, Bb); continue; }
         g.moveTo(A.sx, A.sy); g.lineTo(Bb.sx, Bb.sy);
       }
-      const ea = hl ? 0.04 : clamp(6.5 / Math.sqrt(this.edges.length + 1), 0.07, 0.3);
-      g.strokeStyle = `rgba(225,228,236,${ea})`; g.lineWidth = 0.6; g.stroke();
+      const ea = hl ? 0.05 : clamp(9 / Math.sqrt(this.edges.length + 1), 0.14, 0.4);
+      g.strokeStyle = `rgba(225,228,236,${ea})`; g.lineWidth = 0.9; g.stroke();
       g.beginPath(); for (let i = 0; i < far.length; i += 2) { g.moveTo(far[i].sx, far[i].sy); g.lineTo(far[i + 1].sx, far[i + 1].sy); }
-      g.strokeStyle = `rgba(225,228,236,${ea * 0.3})`; g.stroke();
+      g.strokeStyle = `rgba(225,228,236,${ea * 0.55})`; g.stroke();
       if (active.length) {
         g.beginPath(); for (const [A, Bb] of active) { g.moveTo(A.sx, A.sy); g.lineTo(Bb.sx, Bb.sy); }
         g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 1; g.stroke();
@@ -618,11 +576,11 @@
       for (const b of this.bodies) {
         b.fm = this.formed(b, nowMs);
         if (b.kind !== 'star' && (b.fm <= 0 || (b.kind === 'moon' && b.parent.fm < 1))) continue; // not formed yet
-        if (b.vis && (b.kind === 'star' || b.r * b.ss >= 0.9 || b.fm < 1)) order.push(b);
+        if (b.vis && (b.kind === 'star' || b.r * b.ss >= 0.5 || b.fm < 1)) order.push(b);
       }
       if (hole) order.push(hole);
       order.sort((a, b) => b.sz - a.sz);
-      const dens = clamp(Math.sqrt(900 / (this.stars.length + 1)), 0.8, 1); // big vaults barely dim
+      const spr = this.starSprite(), dens = clamp(Math.sqrt(900 / (this.stars.length + 1)), 0.8, 1);
       for (const b of order) {
         if (b.kind === 'hole') { this.drawHole(g, b, time); continue; }
         let r = b.r * b.ss; const a = dimOf(b);
@@ -633,27 +591,14 @@
         }
         if (b.kind === 'star') {
           const ign = b.fm < 1 ? smooth(IGNITE, 1, b.fm) : 1, flash = b.fm < 1 ? Math.max(0, 1 - Math.abs(b.fm - IGNITE - 0.04) * 14) : 0;
-          // every star stays clearly visible: a size floor, a brightness floor, and bigger notes shine harder
-          const twk = 0.86 + 0.14 * Math.sin(time * (1.1 + (b.phase % 1) * 1.7) + b.phase * 7);
-          const size = 0.8 + 0.55 * b.bright;
-          const br = Math.max(0.62, b.bright * (r > 8 ? 1 : dens)) * a * twk * (0.35 + 0.65 * ign) * (1 + 1.6 * flash);
-          const core = clamp(r * 0.15, 1.25, 4.6) * size, glow = core * 11;
-          g.globalCompositeOperation = 'lighter';
-          if (b.bright > 0.55 || r > 6 || b.pinned) { // wide coloured bloom on the brighter notes
-            const bl = core * (24 + 16 * b.bright); g.globalAlpha = Math.min(1, br * 0.42);
-            g.drawImage(this.bloomSprite(b.col), b.sx - bl / 2, b.sy - bl / 2, bl, bl);
+          const br = Math.max(0.65, b.bright * (r > 8 ? 1 : dens)) * a * (0.35 + 0.65 * ign) * (1 + 1.6 * flash), core = clamp(r * 0.15, 1.2, 3.8), glow = core * 9;
+          g.globalCompositeOperation = 'lighter'; g.globalAlpha = Math.min(1, br * 0.95);
+          g.drawImage(spr, b.sx - glow / 2, b.sy - glow / 2, glow, glow);
+          if (r > 14 || (b.pinned && r > 4)) { // a few bright ones sparkle
+            const L = core * 6; g.globalAlpha = br * 0.5; g.strokeStyle = '#fff'; g.lineWidth = 0.7;
+            g.beginPath(); g.moveTo(b.sx - L, b.sy); g.lineTo(b.sx + L, b.sy); g.moveTo(b.sx, b.sy - L); g.lineTo(b.sx, b.sy + L); g.stroke();
           }
-          g.globalAlpha = Math.min(1, br);
-          g.drawImage(this.starSprite(b.col), b.sx - glow / 2, b.sy - glow / 2, glow, glow);
-          if ((r > 8 || b.bright > 0.8 || b.pinned) && (this.interactive || b.bright > 0.93)) { // diffraction spikes on the biggest ones, fading along their length
-            const L = core * (7 + 6 * b.bright) * (0.9 + 0.1 * twk); g.lineWidth = Math.max(0.7, core * 0.32);
-            for (const [dx, dy, w] of [[1, 0, 1], [0, 1, 1], [0.7071, 0.7071, 0.35], [0.7071, -0.7071, 0.35]]) {
-              const l = L * w, gr = g.createLinearGradient(b.sx - dx * l, b.sy - dy * l, b.sx + dx * l, b.sy + dy * l);
-              gr.addColorStop(0, `rgba(${b.col},0)`); gr.addColorStop(0.5, `rgba(255,255,255,${Math.min(1, br * 0.8 * w)})`); gr.addColorStop(1, `rgba(${b.col},0)`);
-              g.strokeStyle = gr; g.globalAlpha = 1; g.beginPath(); g.moveTo(b.sx - dx * l, b.sy - dy * l); g.lineTo(b.sx + dx * l, b.sy + dy * l); g.stroke();
-            }
-          }
-          g.globalCompositeOperation = 'source-over'; g.globalAlpha = Math.min(1, br + 0.25);
+          g.globalCompositeOperation = 'source-over'; g.globalAlpha = Math.min(1, br + 0.15);
           g.fillStyle = '#fff';
           if (core < 1.1) g.fillRect(b.sx - core, b.sy - core, core * 2, core * 2);
           else { g.beginPath(); g.arc(b.sx, b.sy, core, 0, TAU); g.fill(); }
@@ -665,32 +610,27 @@
           if (b.note.id === sel || b === hov) { g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 1; g.beginPath(); g.arc(b.sx, b.sy, Math.max(7, core * 4), 0, TAU); g.stroke(); }
         } else {
           g.globalAlpha = a;
-          const pr = Math.max(1, r);
+          const pr = Math.max(1.7, r);
           // realism fades in as the planet grows on screen (no sudden switch at one distance)
           let k = smooth(2.5, 16, pr);
           if (k > 0.01) { g.globalAlpha = a * k; if (!this.drawPlanet(g, b, pr, k > 0.5 ? hov : null)) k = 0; }
           if (k < 1) {
             g.globalAlpha = a * (1 - k);
             // lit from the same side as the detailed planet: day side bright, night side dim
-            const L = this.lightDir(b), day = 0.22 + 0.78 * smooth(-0.7, 0.7, L[2]), base = b.kind === 'planet' ? 225 : 200;
-            const hi = Math.round(base * Math.max(day, 0.35)), lo = Math.round(base * 0.13);
+            const L = this.lightDir(b), day = 0.22 + 0.78 * smooth(-0.7, 0.7, L[2]), base = b.kind === 'planet' ? 245 : 225;
+            const hi = Math.round(base * Math.max(day, 0.6)), lo = Math.round(base * 0.3);
             if (pr > 2.5) {
               const ox = clamp(L[0], -1, 1) * pr * 0.55, oy = clamp(L[1], -1, 1) * pr * 0.55;
               const grd = g.createRadialGradient(b.sx + ox, b.sy + oy, pr * 0.1, b.sx, b.sy, pr * 1.05);
               grd.addColorStop(0, `rgb(${hi},${hi},${hi + 4})`); grd.addColorStop(1, `rgb(${lo},${lo},${lo + 3})`);
               g.fillStyle = grd;
-            } else { const m = Math.round(base * Math.max(day, 0.5)); g.fillStyle = `rgb(${m},${m},${m + 6})`; }
+            } else { const m = Math.round(base * Math.max(day, 0.8)); g.fillStyle = `rgb(${m},${m},${m + 6})`; }
             g.beginPath(); g.arc(b.sx, b.sy, pr, 0, TAU); g.fill();
           }
           if (b === hov && k <= 0.5) { g.globalAlpha = a; g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 1; g.beginPath(); g.arc(b.sx, b.sy, pr + 4, 0, TAU); g.stroke(); }
         }
       }
       g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
-      // cinematic vignette: darker edges pull the eye to the core
-      if (this.interactive) {
-        const vg = g.createRadialGradient(this.w / 2, this.h / 2, Math.min(this.w, this.h) * 0.35, this.w / 2, this.h / 2, Math.hypot(this.w, this.h) * 0.62);
-        vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.55)'); g.fillStyle = vg; g.fillRect(0, 0, this.w, this.h);
-      }
 
       // topic pill under the black hole
       g.textAlign = 'center'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
@@ -711,11 +651,11 @@
           const a = cl.phase + this.G;
           if (!this.proj(Math.cos(a) * cl.orbit, cl.y, Math.sin(a) * cl.orbit)) continue;
           const x = p.x, y = p.y - 6;
-          g.font = `650 13px ${FONT}`; g.fillStyle = 'rgba(255,250,242,0.98)';
+          g.font = `600 11px ${FONT}`; g.fillStyle = 'rgba(250,250,252,0.96)';
           g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.strokeText(cl.name, x, y); g.fillText(cl.name, x, y);
-          g.font = `400 10px ${FONT}`; g.fillStyle = 'rgba(214,206,196,0.85)';
+          g.font = `400 8.5px ${FONT}`; g.fillStyle = 'rgba(190,190,196,0.8)';
           const sub = `${cl.count} note${cl.count === 1 ? "" : "s"}`;
-          g.strokeText(sub, x, y + 13); g.fillText(sub, x, y + 13);
+          g.strokeText(sub, x, y + 11); g.fillText(sub, x, y + 11);
         }
         g.globalAlpha = 1;
       }
@@ -1046,9 +986,9 @@
         g.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
       // 4 · soft warm halo
-      const gk = clamp(70 / R, 0.3, 1), gr = g.createRadialGradient(x, y, R * 1.15, x, y, R * 8);
-      gr.addColorStop(0, `rgba(255,178,104,${0.3 * gk})`); gr.addColorStop(0.3, `rgba(255,150,80,${0.09 * gk})`); gr.addColorStop(1, 'rgba(255,140,70,0)');
-      g.fillStyle = gr; g.beginPath(); g.arc(x, y, R * 8, 0, TAU); g.arc(x, y, R * 1.05, 0, TAU, true); g.fill();
+      const gk = clamp(70 / R, 0.2, 1), gr = g.createRadialGradient(x, y, R * 1.2, x, y, R * 6);
+      gr.addColorStop(0, `rgba(255,170,100,${0.14 * gk})`); gr.addColorStop(0.35, `rgba(255,150,80,${0.045 * gk})`); gr.addColorStop(1, 'rgba(255,140,70,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, R * 6, 0, TAU); g.arc(x, y, R * 1.05, 0, TAU, true); g.fill();
       g.restore();
     }
 
