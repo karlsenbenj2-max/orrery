@@ -42,7 +42,7 @@
       this.t = 0; this.last = performance.now(); this.fps = 60;
       this.bodies = []; this.root = null; this.sprites = new Map(); this.clusters = []; this.edges = []; this.comets = [];
       this.resize(); this.makeBackdrop();
-      this._ro = new ResizeObserver(() => { this.resize(); this.makeBackdrop(); });
+      this._ro = new ResizeObserver(() => { this.resize(); clearTimeout(this._bdT); this._bdT = setTimeout(() => this.makeBackdrop(), 150); });
       this._ro.observe(canvas);
       if (this.interactive) this.bind();
       // build the shared accretion-disc texture while the browser is idle, not on the first frame that needs it
@@ -60,48 +60,73 @@
     }
 
     // Pure black space with drifting grey smoke (fractal noise), strongest toward the edges.
+    // Painted once per size at full screen resolution: the smoke is worked out on a small grid, blurred
+    // smooth (no blocky interpolation), then scaled up softly and dithered so dark gradients never band.
     makeBackdrop() {
-      const W = Math.max(2, Math.round(this.w * 0.75)), H = Math.max(2, Math.round(this.h * 0.75)), R = rand(11);
-      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-      const g = cv.getContext('2d');
-      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-      g.globalCompositeOperation = 'lighter';
-      for (let o = 0; o < 6; o++) { // octaves of value noise, upscaled smoothly
-        const nw = 3 << o, nh = Math.max(2, Math.round(nw * H / W)), oc = document.createElement('canvas');
+      const dpr = this.dpr || 1, k = Math.min(dpr, Math.sqrt(4.5e6 / Math.max(1, this.w * this.h * 1.2544)));
+      const W = Math.max(2, Math.round(this.w * 1.12 * k)), H = Math.max(2, Math.round(this.h * 1.12 * k)), R = rand(11);
+      // 1 · smoke on a small grid
+      const sw = Math.max(2, Math.round(W / 4)), sh = Math.max(2, Math.round(H / 4));
+      const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
+      const sg = sc.getContext('2d'); sg.imageSmoothingEnabled = true; sg.imageSmoothingQuality = 'high';
+      sg.fillStyle = '#000'; sg.fillRect(0, 0, sw, sh); sg.globalCompositeOperation = 'lighter';
+      for (let o = 0; o < 6; o++) { // octaves of value noise; each is blurred so its grid never shows
+        const nw = 3 << o, nh = Math.max(2, Math.round(nw * sh / sw)), oc = document.createElement('canvas');
         oc.width = nw; oc.height = nh;
         const og = oc.getContext('2d'), img = og.createImageData(nw, nh);
         for (let i = 0; i < nw * nh; i++) { const v = Math.pow(R(), 1.6) * 255; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
         og.putImageData(img, 0, 0);
-        g.globalAlpha = [0.55, 0.42, 0.28, 0.16, 0.09, 0.05][o];
-        g.drawImage(oc, -W * 0.05, -H * 0.05, W * 1.1, H * 1.1);
+        sg.globalAlpha = [0.55, 0.42, 0.28, 0.16, 0.09, 0.05][o];
+        sg.filter = `blur(${(sw / nw) * 0.55}px)`;
+        sg.drawImage(oc, -sw * 0.05, -sh * 0.05, sw * 1.1, sh * 1.1);
       }
-      // contrast curve: keep only the denser wisps, as smoke
-      g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
-      const d = g.getImageData(0, 0, W, H), px = d.data;
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-        const i = (y * W + x) * 4, v = px[i] / 255;
+      sg.filter = 'none'; sg.globalCompositeOperation = 'source-over'; sg.globalAlpha = 1;
+      // contrast curve: keep only the denser wisps, as smoke (in floats, written with a tiny dither)
+      const d = sg.getImageData(0, 0, sw, sh), px = d.data;
+      for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
+        const i = (y * sw + x) * 4, v = px[i] / 255, ux = x / sw, uy = y / sh;
         // smoke lives in the lower-left and right; the centre stays clean for the notes
-        const ux = x / W, uy = y / H;
         const m = Math.max(Math.exp(-(((ux - 0.08) ** 2) / 0.09 + ((uy - 0.85) ** 2) / 0.12)), 0.85 * Math.exp(-(((ux - 0.97) ** 2) / 0.05 + ((uy - 0.45) ** 2) / 0.25)), 0.35 * Math.exp(-(((ux - 0.6) ** 2) / 0.2 + ((uy - 0.05) ** 2) / 0.04)));
-        const s = clamp((v - 0.42) / 0.5, 0, 1) ** 1.4 * m;
-        const c = Math.round(s * 70);
+        const c = clamp((v - 0.42) / 0.5, 0, 1) ** 1.4 * m * 70;
         px[i] = px[i + 1] = px[i + 2] = c; px[i + 3] = 255;
       }
-      g.putImageData(d, 0, 0);
-      this.paintSky(g, W, H);
+      sg.putImageData(d, 0, 0);
+      // 2 · the full-resolution sky
+      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const g = cv.getContext('2d');
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+      g.filter = 'blur(3px)'; g.drawImage(sc, -6, -6, W + 12, H + 12); g.filter = 'none';
+      this.paintSky(g, W, H, k);
+      // 3 · dither: a whisper of noise breaks up the 8-bit steps in the dark gradients
+      const D = g.getImageData(0, 0, W, H), q = D.data; let seed = 1234567;
+      for (let i = 0; i < q.length; i += 4) {
+        seed = (seed * 1664525 + 1013904223) >>> 0; const n = ((seed >>> 24) / 255 - 0.5) * 2.2;
+        if (q[i] + q[i + 1] + q[i + 2] === 0) continue; // pure black stays pure black
+        q[i] += n; q[i + 1] += n; q[i + 2] += n;
+      }
+      g.putImageData(D, 0, 0);
       this.backdrop = cv;
       this.makeBgStars();
     }
 
     // The far sky, painted once: a faint band of our own galaxy with a dark dust lane through it, and a
     // handful of other galaxies far away. Kept dim so the notes always stay the brightest thing on screen.
-    paintSky(g, W, H) {
+    paintSky(g, W, H, k = 1) {
       const R = rand(77), S = Math.min(W, H);
-      const puff = (x, y, r, col, a) => {
-        const gr = g.createRadialGradient(x, y, 0, x, y, r);
-        gr.addColorStop(0, `rgba(${col},${a})`); gr.addColorStop(1, `rgba(${col},0)`);
-        g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+      // soft puffs come from one pre-drawn sprite per colour: hundreds of live gradients stacked up would
+      // also stack the browser's gradient dither into visible stripes
+      const sprites = {}, sprite = (col) => {
+        if (sprites[col]) return sprites[col];
+        const c = document.createElement('canvas'); c.width = c.height = 256;
+        const x = c.getContext('2d'), img = x.createImageData(256, 256), [cr, cg, cb] = col.split(',').map(Number);
+        for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
+          const d = Math.hypot(i - 127.5, j - 127.5) / 128, o = (j * 256 + i) * 4;
+          img.data[o] = cr; img.data[o + 1] = cg; img.data[o + 2] = cb; img.data[o + 3] = Math.max(0, 1 - d) * 255;
+        }
+        x.putImageData(img, 0, 0); return (sprites[col] = c);
       };
+      const puff = (x, y, r, col, a) => { g.globalAlpha = Math.min(1, a); g.drawImage(sprite(col), x - r, y - r, r * 2, r * 2); g.globalAlpha = 1; };
       // band from lower-left to upper-right, bowed a little, brightest a third of the way along
       const band = (t) => { const x = -0.1 + 1.2 * t, y = 0.86 - 0.7 * t + 0.12 * Math.sin(t * Math.PI); return [x * W, y * H]; };
       g.globalCompositeOperation = 'lighter';
@@ -114,7 +139,7 @@
       // countless unresolved stars inside the band
       for (let i = 0; i < 2600; i++) {
         const t = R(), [bx, by] = band(t), x = bx + gauss(R) * S * 0.06, y = by + gauss(R) * S * 0.08, v = 120 + R() * 120;
-        g.fillStyle = `rgba(${v | 0},${v | 0},${(v + 20) | 0},${0.15 + R() * 0.35})`; g.fillRect(x, y, 0.8, 0.8);
+        g.fillStyle = `rgba(${v | 0},${v | 0},${(v + 20) | 0},${0.15 + R() * 0.35})`; g.beginPath(); g.arc(x, y, (0.35 + R() * 0.3) * k, 0, TAU); g.fill();
       }
       // dark dust lane along the middle of the band
       g.globalCompositeOperation = 'source-over';
