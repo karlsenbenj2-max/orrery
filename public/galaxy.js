@@ -1037,7 +1037,7 @@
           uniform sampler2D src, r0, r1, r2;
           uniform float rs, es2, f0, px, gr, Rl, foc, k2, tm, ext, pxb;
           const float pin = 0.56; // inner edge of the disc, in shadow radii (≈1.45 Schwarzschild radii)
-          const float pinF = 0.56; // inner edge of the near side, where it passes in front of the shadow
+          const float pinF = 1.3; // over the black, the near side shows from this radius out
           uniform vec3 cam, rgt, upv, fwd, wr; uniform vec2 off; uniform vec4 sub; uniform float vs;
           // vs = 1: the source is a full-resolution copy of just the on-screen part of the patch (rect sub)
           vec2 tc(vec2 p) { return vs > 0.5 ? (p - sub.xy) / (sub.zw - sub.xy) : p * 0.5 + 0.5; }
@@ -1089,12 +1089,11 @@
                   // the disc reaches in to just outside the photon sphere (1.5 Schwarzschild radii), so its bent
                   // image wraps right onto the shadow's edge with no dark gap; the texture (made for radii 1..ext)
                   // is stretched over pin..ext
-                  // the near side, passing in front of the shadow, starts further out, so it crosses the black as a
-                  // band with black showing below it (the far side, bent over the top, still hugs the shadow)
+                  // fr: how much of this hit is the near side of the disc, the part that passes in front of the hole
                   float fr = hits == 0 ? smoothstep(0.0, 0.6, dot(hp.xz, cam.xz) / max(length(hp.xz) * length(cam.xz), 1e-4)) : 0.0;
-                  float pi0 = mix(pin, pinF, fr);
-                  if (pr > pi0 && pr < ext) {
-                    float pe = 1.0 + (pr - pi0) * (ext - 1.0) / (ext - pi0);
+                  float pr0 = pr;
+                  if (pr > pin && pr < ext) {
+                    float pe = 1.0 + (pr - pin) * (ext - 1.0) / (ext - pin);
                     p *= pe / pr; pr = pe;
                     vec4 a0 = ring(r0, p, tm * wr.x), a1 = ring(r1, p, tm * wr.y), a2 = ring(r2, p, tm * wr.z);
                     // the disc is an opaque surface: whatever lies behind it (sky, its own far side, the hole)
@@ -1108,7 +1107,10 @@
                     vec3 c = tr * (em + glow(pr) + base * max(0.0, op - min(as, 1.0)) * mix(0.15, 0.6, fr)) * (hits == 0 ? 1.0 : hits == 1 ? 0.85 : 0.5);
                     // the near side, in front of the shadow, is kept even over the black (accN); everything else
                     // stops at the shadow's edge
-                    accN += c * fr; acc += c * (1.0 - fr);
+                    // over the black, the near side shows only from pinF outwards, with a crisp edge: its bent inner rim
+                    // would otherwise curl up into the black as a blurry lip
+                    float cut = mix(1.0, clamp((pr0 - pinF) / 0.035 + 0.5, 0.0, 1.0), 1.0 - shade);
+                    accN += c * fr * cut; acc += c * (1.0 - fr);
                     tr *= 1.0 - op;
                     hits++;
                   }
