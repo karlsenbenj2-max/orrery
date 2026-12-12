@@ -81,8 +81,9 @@ There is **no PIN recovery**. Vaults only open on this PC under this Windows acc
 ## Galaxy
 
 - **Sun:** the vault topic, a ray-traced black hole. Notes spread all the way around it, each tag taking a share of the sky sized by how many notes it has. A note that most of the vault is filed under doesn't pull everything into one clump: its sub-notes spread round the hole as stars of their own. The black hole bends the space behind it, while threads and stars stay straight.
-- **Stars:** notes. Size grows with length, and colour comes from the first tag.
-- **Planets:** each note's `##` sections. **Moons:** its `###` sub-sections.
+- **Stars:** notes. Size grows with length, and colour comes from the first tag. Every star glows, however far out you zoom.
+- **Planets:** each note's `##` sections, visible at any distance. **Moons:** its `###` sub-sections.
+- **Sky:** twinkling background stars, drifting cosmic dust, a band of the Milky Way with its dark dust lane, and a few distant galaxies.
 - **Sub-systems:** a note with a parent orbits its parent's star (set the parent in the note bar, or drag a note onto another in the sidebar). Nesting can go any depth.
 - **Threads of light:** `[[links]]` between notes.
 - **Rings:** a pulsing ring means the note was edited in the last 24 hours, and a dashed gold ring means it's pinned.
