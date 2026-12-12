@@ -855,13 +855,19 @@
       }
       if (!this.interactive) return;
 
+      // a label that lies behind the black hole is hidden by it (and by its bright disc), fading out near the edge
+      const HR = hole ? this.holeR * hole.ss : 0;
+      const hidden = (x, y, z) => (!hole || z <= hole.sz ? 1 : clamp((Math.hypot(x - hole.sx, (y - hole.sy) * 1.25) - HR * 2.3) / (HR * 0.8), 0, 1));
+
       // cluster labels: name + "N notes"
       if (near > 0.2 && !this.follow) {
-        g.globalAlpha = clamp((near - 0.2) * 3, 0, 1);
+        const ca = clamp((near - 0.2) * 3, 0, 1);
         for (const cl of this.clusters) {
           const a = cl.phase + this.G;
           if (!this.proj(Math.cos(a) * cl.orbit, cl.y, Math.sin(a) * cl.orbit)) continue;
-          const x = p.x, y = p.y - 6;
+          const x = p.x, y = p.y - 6, vis = hidden(x, y, p.z);
+          if (vis <= 0) continue;
+          g.globalAlpha = ca * vis;
           g.font = `600 11px ${FONT}`; g.fillStyle = 'rgba(250,250,252,0.96)';
           g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,0.7)'; g.strokeText(cl.name, x, y); g.fillText(cl.name, x, y);
           g.font = `400 8.5px ${FONT}`; g.fillStyle = 'rgba(190,190,196,0.8)';
@@ -876,7 +882,7 @@
       for (const b of order) {
         if (b.kind === 'hole' || (dimOf(b) < 1 && b !== hov && !(b.kind === 'star' && b.note.id === sel))) continue;
         // hidden behind the black hole's shadow: no label floating on the black
-        if (hole && b.sz > hole.sz && Math.hypot(b.sx - hole.sx, b.sy - hole.sy) < this.holeR * hole.ss * 1.5) continue;
+        if (hidden(b.sx, b.sy, b.sz) < 0.5) continue;
         const r = b.r * b.ss;
         const must = b === hov || (b.kind === 'star' && b.note.id === sel);
         if (must || (b.kind === 'star' && r > 6) || (b.kind === 'planet' && r > 4) || (b.kind === 'moon' && r > 3)) cand.push({ b, r, must });
@@ -1082,7 +1088,8 @@
               }
             }
             // light just outside the shadow comes from far away behind the hole (sky): keep it dark, not magnified dust
-            vec3 col = bg * tr * shade * smoothstep(2.598, 4.2, b) + acc;
+            // rays that fall into the hole show nothing: the shadow is solid black, with no disc showing through it
+            vec3 col = bg * tr * shade * smoothstep(2.598, 4.2, b) + acc * shade;
             gl_FragColor = vec4(min(col, 1.0) * al, al);
           }`));
         gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
