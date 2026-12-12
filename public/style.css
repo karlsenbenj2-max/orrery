@@ -1,10 +1,10 @@
 :root {
-  --bg: #050507; --panel: rgba(17, 16, 22, 0.74); --panel2: rgba(26, 24, 32, 0.84); --line: rgba(255, 232, 200, 0.10);
-  --text: #ece8e1; --muted: #8e8a93; --accent: #eeb56a; --accent2: #ffd59c; --sun: #ffc36b; --danger: #ff6b8a; --ok: #6bffb8;
+  --bg: #000; --panel: rgba(20, 20, 23, 0.38); --panel2: rgba(24, 24, 28, 0.78); --line: rgba(255, 255, 255, 0.085);
+  --text: #e7e7ea; --muted: #7f7f87; --accent: #d8d8de; --accent2: #f4f4f7; --sun: #ffc36b; --danger: #ff6b7d; --ok: #9be7c0;
   --r: 12px; --font: Inter, "Segoe UI", system-ui, sans-serif; --mono: "Cascadia Code", Consolas, "JetBrains Mono", monospace;
 }
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.55 var(--font); overflow: hidden; }
+html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 14px/1.55 var(--font); overflow: hidden; }
 [hidden] { display: none !important; }
 button { font: inherit; color: inherit; background: rgba(255,255,255,0.05); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; cursor: pointer; transition: background .15s, border-color .15s, transform .1s; }
 button:hover { background: rgba(238,181,106,0.16); border-color: rgba(238,181,106,0.4); }
@@ -297,3 +297,116 @@ html.desktop #terms { top: 36px; }
 
 /* each panel keeps its own column, so hiding one never shifts the others into its (zero-width) slot */
 #left { grid-column: 1; grid-row: 1; } #main { grid-column: 2; grid-row: 1; } #right { grid-column: 3; grid-row: 1; }
+
+/* =====================================================================
+   1.6 look: black that fades up to grey, clear glass panels floating over the galaxy,
+   small monospace labels. Everything below overrides the older rules above.
+   ===================================================================== */
+html { background: #000; color-scheme: dark; }
+body { background: linear-gradient(180deg, #2a2a2e 0%, #121214 22%, #050506 55%, #000 100%); }
+.glass { background: var(--panel); backdrop-filter: blur(22px) saturate(1.15); -webkit-backdrop-filter: blur(22px) saturate(1.15);
+  border: 1px solid var(--line); box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 18px 50px rgba(0,0,0,0.45); }
+button { background: rgba(255,255,255,0.04); border-color: var(--line); }
+button:hover { background: rgba(255,255,255,0.10); border-color: rgba(255,255,255,0.22); }
+button.primary { background: linear-gradient(180deg, #f2f2f4, #c9c9cf); color: #0b0b0d; }
+input:focus, select:focus, textarea:focus { border-color: rgba(255,255,255,0.35); box-shadow: 0 0 0 3px rgba(255,255,255,0.07); }
+.brand h1, .tb-name { background: linear-gradient(90deg, #ffffff, #b9b9c1); -webkit-background-clip: text; background-clip: text; }
+.logo { filter: drop-shadow(0 0 10px rgba(255,255,255,0.18)); }
+
+/* layout: the galaxy fills the window; the side panels are glass cards floating over it */
+#app { display: block; --lw: 280px; --rw: 300px; --dw: min(560px, 44vw); --gap: 10px; }
+#app.no-right, #app.hide-right { --rw: 0px; }
+#app.hide-left { --lw: 0px; }
+#app.focus { --lw: 0px; --rw: 0px; }
+#main { position: absolute; inset: 0; }
+#left, #right { position: absolute; top: var(--gap); bottom: var(--gap); border-radius: 14px; border-width: 1px; z-index: 3; }
+#left { left: var(--gap); width: calc(var(--lw) - var(--gap) * 1.5); }
+#right { right: var(--gap); width: calc(var(--rw) - var(--gap) * 1.5); }
+#galaxyView { inset: 0; }
+#galaxyView::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 38%; z-index: 1; pointer-events: none;
+  background: linear-gradient(180deg, rgba(150,150,160,0.13), rgba(150,150,160,0.04) 55%, transparent); }
+#noteView { left: var(--lw); right: var(--rw); top: 0; bottom: 0; background: linear-gradient(180deg, rgba(34,34,38,0.92), rgba(8,8,10,0.94) 30%, rgba(4,4,5,0.96));
+  backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); }
+.gx-legend { left: calc(var(--lw) + 14px); }
+.side-open { left: 0; z-index: 6; }
+
+/* a note opened from the galaxy: a glass panel on the right, the galaxy still turning beside it */
+#main.dock #noteView { left: auto; right: var(--gap); top: var(--gap); bottom: var(--gap); width: var(--dw); border-radius: 14px; border: 1px solid var(--line);
+  background: rgba(14,14,17,0.55); backdrop-filter: blur(24px) saturate(1.15); -webkit-backdrop-filter: blur(24px) saturate(1.15);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06), 0 24px 60px rgba(0,0,0,0.5); z-index: 4; overflow: hidden; animation: dockIn .22s ease-out; }
+@keyframes dockIn { from { opacity: 0; transform: translateX(18px); } to { opacity: 1; transform: none; } }
+#main.dock .panes.split { grid-template-columns: 1fr; } #main.dock .panes.split .edwrap { display: none; }
+#main.dock .seg button[data-mode="split"] { display: none; }
+#main.dock #focusBtn { display: none; }
+#main.dock .title-input { font-size: 17px; }
+#main.dock #editor { padding: 18px 22px 30vh; } #main.dock #preview { padding: 16px 24px 30vh; }
+#main.dock .gx-full { right: calc(var(--dw) + var(--gap) + 14px); }
+#main:not(.dock) #closeNote { display: none; }
+#noteView.core .title-input { color: #fff; }
+
+/* planets bar: this note's sub-notes, and the one-click way to add another */
+.planets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.pl-label { font: 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin-right: 2px; }
+.pl-label:not(:first-child) { margin-left: 8px; }
+.chip { font-size: 12.5px; padding: 3px 10px; border-radius: 99px; background: rgba(255,255,255,0.05); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip.up { color: var(--muted); }
+.chip.add { border-style: dashed; color: #fff; }
+.chip-input { font-size: 12.5px; padding: 3px 10px; border-radius: 99px; width: 200px; }
+
+/* small monospace labels, like an instrument panel */
+.gx-legend, .tabs button, .status, .left-foot, .tab-body h4, .dlg h3, .tree .item .n, .vault-item small, .tip .k {
+  font-family: var(--mono); letter-spacing: .06em; }
+.gx-legend, .tabs button, .tab-body h4 { text-transform: uppercase; font-size: 10.5px; }
+.actions button { font-size: 12px; }
+
+/* tree: the core sits on top */
+.tree .item.core { margin-bottom: 4px; border: 1px solid var(--line); background: rgba(255,255,255,0.03); }
+.tree .item .hole { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #000; box-shadow: 0 0 0 1.5px rgba(255,214,160,0.9), 0 0 8px rgba(255,190,120,0.7); }
+.tree .item .star.planet { width: 5px; height: 5px; margin: 0 1.5px; opacity: .85; }
+.tree .item.on { background: rgba(255,255,255,0.12); }
+
+/* markdown: monochrome */
+.md h1 { background: linear-gradient(90deg, #ffffff, #a9a9b2); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.md h2 { color: #ececf0; } .md h3 { color: #d6d6dc; }
+.md a, .md a.wikilink { color: #e8e8ee; border-bottom-color: rgba(255,255,255,0.3); }
+.md .tag { color: #dcdce2; background: rgba(255,255,255,0.08); }
+.md blockquote { border-left-color: rgba(255,255,255,0.4); background: rgba(255,255,255,0.04); }
+.md mark { background: rgba(255,255,255,0.22); }
+.md img.att { display: block; max-width: 100%; max-height: 520px; margin: .7em 0; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; background: rgba(255,255,255,0.03); min-height: 40px; }
+.img-missing { color: var(--muted); font-size: 13px; }
+.att-big { max-width: 100%; border-radius: 10px; }
+.seg button.on { background: rgba(255,255,255,0.16); }
+.tabs button.on { box-shadow: inset 0 -2px 0 #fff; }
+.bar i { background: linear-gradient(90deg, #8d8d96, #fff); }
+
+/* right-click menu + vault delete */
+.ctx { position: fixed; z-index: 70; min-width: 180px; padding: 5px; border-radius: 10px; }
+.ctx button { display: block; width: 100%; text-align: left; border: none; background: none; padding: 7px 10px; border-radius: 7px; }
+.ctx button:hover { background: rgba(255,107,125,0.15); }
+.ctx .danger { color: var(--danger); }
+.warn-box { margin: 6px 0 12px; padding: 10px 12px; border-radius: 10px; background: rgba(255,107,125,0.08); border: 1px solid rgba(255,107,125,0.3); color: #ffc7cf; font-size: 13.5px; }
+.dlg label.chk { justify-content: flex-start; }
+button.danger-solid { background: #d33a4d; border: none; color: #fff; font-weight: 600; padding: 8px 14px; }
+button.danger-solid:disabled { opacity: .35; cursor: not-allowed; }
+.dlg input.pin-input { width: 60%; }
+
+/* desktop title bar: the top of the grey fade */
+html.desktop:has(#app:not([hidden])) #titlebar { background: #232327; border-bottom-color: rgba(255,255,255,0.06); }
+
+@media (max-width: 1150px) {
+  #app { --lw: 240px; --rw: 0px; --dw: min(520px, 52vw); }
+  #app.show-right:not(.no-right) { --rw: 280px; }
+  #app.show-right:not(.no-right) #right { display: flex; }
+}
+
+/* black veil over scene changes (lock screen <-> vault): starts on, so the first paint is black too */
+#veil { position: fixed; inset: 0; z-index: 200; background: #000; opacity: 0; pointer-events: none; transition: opacity .26s ease; }
+#veil.on { opacity: 1; transition-duration: .12s; }
+/* docked panel: the title gets its own line, the tools sit on a compact row under it */
+#main.dock .note-bar { flex-wrap: wrap; row-gap: 6px; padding: 10px 12px 8px; }
+#main.dock .title-input { order: -2; flex: 1 1 calc(100% - 44px); }
+#main.dock #closeNote { order: -1; }
+#main.dock #backGalaxy { display: none; }
+#main.dock #parentSel { flex: 1 1 auto; max-width: none; }
+#main.dock .seg button { padding: 4px 9px; font-size: 12px; }
+#noteView.core #delBtn, #noteView.core #pinBtn { display: none; }

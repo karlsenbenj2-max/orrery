@@ -55,7 +55,7 @@ If Orrery isn't running when Claude calls it, the MCP server opens it and asks y
 
 ### Where things live
 
-Vaults are stored in `%USERPROFILE%\OrreryVaults` (set `ORRERY_HOME` to change it; `ORRERY_PORT` changes the port). Every new vault includes a read-only guide note that explains the app to you and to Claude.
+Vaults are stored in `%USERPROFILE%\OrreryVaults` (set `ORRERY_HOME` to change it; `ORRERY_PORT` changes the port). Every new vault includes a read-only guide note that explains the app to you and gives Claude a detailed playbook for planning and reviews, and a core note for the vault topic.
 
 ## Terms of use
 
@@ -80,18 +80,24 @@ There is **no PIN recovery**. Vaults only open on this PC under this Windows acc
 
 ## Galaxy
 
-- **Sun:** the vault topic, a ray-traced black hole. Notes spread all the way around it, each tag taking a share of the sky sized by how many notes it has. A note that most of the vault is filed under doesn't pull everything into one clump: its sub-notes spread round the hole as stars of their own. The black hole bends the space behind it, while threads and stars stay straight.
-- **Stars:** notes. Size grows with length, and colour comes from the first tag. Every star glows, however far out you zoom.
-- **Planets:** each note's `##` sections, visible at any distance. **Moons:** its `###` sub-sections.
-- **Sky:** twinkling background stars, drifting cosmic dust, a band of the Milky Way with its dark dust lane, and a few distant galaxies.
-- **Sub-systems:** a note with a parent orbits its parent's star (set the parent in the note bar, or drag a note onto another in the sidebar). Nesting can go any depth.
+Orrery is built for planning, keeping track and looking back: a vault holds one subject, with a plan at its centre and everything else orbiting it.
+
+- **The black hole is the core.** It is the vault's topic, ray-traced, and it has its own **core note** (click the black hole): what the vault is for, the goal, where things stand and next steps. Renaming the core note renames the topic, and it can't be deleted.
+- **Stars:** notes. **＋ Star** (Ctrl+N) makes one. Size grows with length, and colour comes from the first tag. Every star glows, however far out you zoom, and stars are small next to the hole.
+- **Planets:** sub-notes. Open a note and press **＋ Planet** under its title: the new note orbits it as a smaller, softer star. Planets can have planets. Move a note with the menu by its title, or drag it onto another note in the sidebar. Headings are just for structure and don't create planets.
+- **Click a star** and its note opens in a glass panel on the right while the galaxy keeps turning (⇱ for a full page, ✕ to close).
+- **Sky:** a real 3D sky around the galaxy, not a wallpaper: thousands of stars and glowing stars, the Milky Way with its dark dust lane, nebulae and distant galaxies, all fixed in space as you orbit. The black hole bends the light behind it from every angle.
 - **Threads of light:** `[[links]]` between notes.
 - **Rings:** a pulsing ring means the note was edited in the last 24 hours, and a dashed gold ring means it's pinned.
-- **Controls:** click to focus, click again to open. Clicking a planet opens that section. Scroll to zoom, drag to pan, and click the sun to see everything. Space pauses the orbits, and the sliders set speed and tilt.
+- **Controls:** drag to orbit, scroll to zoom, F to fit everything, Space to pause, C for a cinematic camera, T for top-down.
 
 ## Notes features
 
 Wikilinks with `[[` autocomplete (a missing link creates the note when clicked), renaming that rewrites links, backlinks and unlinked mentions, tags, full-text search (`tag:x`, `"exact phrase"`), split, edit and read modes, task checkboxes you can click, callouts (`> [!note]`), tables, daily notes, pins, trash with restore and permanent delete, encrypted version history with restore, a command palette (Ctrl+P), a quick switcher (Ctrl+O), drag-and-drop `.md` import, export, multiple vaults and a privacy shield that blurs the window when it loses focus.
+
+**Images.** Paste (Ctrl+V) or drop a PNG, JPEG, GIF or WebP onto a note. It is encrypted inside the vault like everything else and shown inline; Claude can look at it with `orrery_image` (or `node cli.js image <note>`).
+
+**Deleting a vault.** Right-click a vault on the lock screen › Delete vault. It needs the vault PIN, the vault name typed out and a final confirmation, then removes the vault folder for good.
 
 **Tasks.** Every `- [ ]` checkbox in every note is collected in one Tasks view (Ctrl+Shift+T), grouped into Overdue, Today, Next 7 days, Later and No due date, and you can tick them from there. Give a task a due date with `@2026-12-20`, or type `@today`, `@tomorrow` or `@friday` and it turns into the date. The quick-add box puts new tasks in today's daily note, and unfinished tasks from your last daily note move into today's automatically. The Tasks button shows how many are due today or overdue.
 
@@ -101,7 +107,7 @@ Wikilinks with `[[` autocomplete (a missing link creates the note when clicked),
 
 Close the sidebar with the ‹ arrow at its top (Ctrl+Shift+\\); the › tab on the left edge brings it back.
 
-Shortcuts: Ctrl+N new note, Ctrl+Shift+N from template, Ctrl+D daily note, Ctrl+Shift+T tasks, Ctrl+G galaxy, Ctrl+E switch mode, Ctrl+Shift+F focus mode, Ctrl+L lock, Ctrl+, settings, Ctrl+\ right panel. In the editor: Ctrl+Enter tick or add a checkbox, Ctrl+K link, Ctrl+B bold, Ctrl+I italic, Ctrl+Shift+H highlight, Ctrl+; today's date, Alt+↑/↓ move a line.
+Shortcuts: Ctrl+N new star (note), Ctrl+Shift+N from template, Ctrl+D daily note, Ctrl+Shift+T tasks, Ctrl+G galaxy, Ctrl+E switch mode, Ctrl+Shift+F focus mode, Ctrl+L lock, Ctrl+, settings, Ctrl+\ right panel. In the editor: Ctrl+Enter tick or add a checkbox, Ctrl+K link, Ctrl+B bold, Ctrl+I italic, Ctrl+Shift+H highlight, Ctrl+; today's date, Alt+↑/↓ move a line.
 
 **Power.** While Orrery isn't the active window, the galaxy drops to 15 frames a second to save battery and GPU (Settings › Save power in the background).
 

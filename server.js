@@ -78,7 +78,7 @@ const lockoutMs = (n) => (n < 3 ? 0 : Math.min(3600000, 2 ** (n - 2) * 1000)); /
 
 const HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
 const SEC_HEADERS = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'DENY', 'Referrer-Policy': 'no-referrer',
   'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Resource-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()', 'Cache-Control': 'no-store',
@@ -92,10 +92,10 @@ function send(res, status, body, type = 'application/json') {
 }
 const err = (status, message) => Object.assign(new Error(message), { status });
 
-function readBody(req) {
+function readBody(req, max = 8 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
-    req.on('data', (c) => { size += c.length; if (size > 8 * 1024 * 1024) { reject(err(413, 'Too large')); req.destroy(); } else chunks.push(c); });
+    req.on('data', (c) => { size += c.length; if (size > max) { reject(err(413, 'Too large')); req.destroy(); } else chunks.push(c); });
     req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(err(400, 'Bad JSON')); } });
     req.on('error', reject);
   });
@@ -149,6 +149,16 @@ async function api(req, res, url) {
     return send(res, 200, { token });
   }
 
+  // Delete a vault: needs its PIN (counted like an unlock attempt) and an explicit confirmation.
+  if (p === '/api/vaults/delete' && M === 'POST') {
+    const b = await readBody(req);
+    const v = getVault(b.vault);
+    if (b.confirm !== 'DELETE') throw err(400, 'Confirm the deletion first');
+    await pinAttempt(v, () => v.checkPin(b.pin));
+    v.destroy(); vaults.delete(v.id); failures.delete(v.id); saveFailures(); pruneSessions();
+    return send(res, 200, { ok: true });
+  }
+
   // Everything below needs a session token.
   const sess = findSession(req.headers['x-session']);
   if (!sess) throw err(401, 'No session');
@@ -182,7 +192,7 @@ async function api(req, res, url) {
 
   switch (what) {
     case 'index': if (M === 'GET') return send(res, 200, {
-      rev: v.rev || 0, label: v.label, topic: v.index.topic, settings: v.index.settings,
+      rev: v.rev || 0, label: v.label, topic: v.index.topic, core: v.index.core || null, settings: v.index.settings,
       notes: v.all().map(pub), trash: Object.values(v.index.trash).map((t) => ({ id: t.id, title: t.title, deleted: t.deleted })),
     }); break;
     case 'note': {
@@ -194,6 +204,18 @@ async function api(req, res, url) {
     }
     case 'pin': if (M === 'POST' && a1) { const b = await readBody(req); return send(res, 200, pub(v.setFlag(a1, 'pinned', !!b.pinned))); }
       if (M === 'POST') { const b = await readBody(req); await pinAttempt(v, () => v.changePin(b.old, b.new)); v.log('you', 'pin', 'changed'); v.saveIndex(); return send(res, 200, { ok: true }); } break;
+    case 'att':
+      if (M === 'POST' && !a1) {
+        const b = await readBody(req, 18 * 1024 * 1024);
+        const buf = Buffer.from(String(b.data || ''), 'base64');
+        return send(res, 200, { id: v.putAtt(buf, String(b.mime || ''), b.name) });
+      }
+      if (M === 'GET' && a1) {
+        const a = v.getAtt(a1);
+        res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': a.mime, 'Content-Length': a.data.length });
+        return res.end(a.data);
+      }
+      break;
     case 'restore': if (M === 'POST' && a1) return send(res, 200, pub(v.restore(a1))); break;
     case 'purge': if (M === 'DELETE' && a1) { v.purge(a1); return send(res, 200, { ok: true }); } break;
     case 'search': if (M === 'GET') return send(res, 200, v.search(url.searchParams.get('q') || '', 50)); break;
@@ -205,7 +227,7 @@ async function api(req, res, url) {
     case 'claudeview': if (M === 'GET') return send(res, 200, { text: B.overview(v) }); break;
     case 'settings': if (M === 'PUT') {
       const b = await readBody(req), s = v.index.settings;
-      if (typeof b.topic === 'string' && b.topic.trim()) v.index.topic = b.topic.trim().slice(0, 80);
+      if (typeof b.topic === 'string' && b.topic.trim()) v.setTopic(b.topic);
       // turning on any AI access is only allowed after the consent prompt in the app (Terms of Use §6)
       if ((b.bridge === true || b.bridgeWrite === true || b.autoSum === true) && b.aiConsent === true && !s.aiConsent) { s.aiConsent = Date.now(); v.log('you', 'consent', `AI access consent given (terms v${TERMS_VERSION})`); }
       if (b.aiConsent === false) { s.aiConsent = 0; s.bridge = s.bridgeWrite = s.autoSum = false; v.log('you', 'consent', 'AI access consent withdrawn: Claude access and auto-summaries turned off'); }
@@ -284,6 +306,17 @@ async function bridge(req, res) {
     }
     case 'recent': out = B.recent(v, a.limit || 10); break;
     case 'tags': out = B.tags(v); break;
+    case 'image': {
+      // returns JSON for the MCP server, which turns it into image content blocks
+      let ids = [];
+      if (a.id) ids = [String(a.id).replace(/^att:/, '')];
+      else if (a.note) ids = v.attsIn(need(a.note).id).map((x) => x.id);
+      else { out = 'Pass id (from a note\'s ![..](att:ID)) or note (all images in it).'; break; }
+      if (!ids.length) { out = 'That note has no images.'; break; }
+      const imgs = ids.slice(0, 4).map((id) => { const x = v.getAtt(id); return { id, name: x.name, mime: x.mime, data: x.data.toString('base64') }; });
+      v.log('claude', 'image', ids.join(' ')); v.saveIndex();
+      return send(res, 200, { orreryImages: imgs, more: Math.max(0, ids.length - 4) });
+    }
     case 'tasks': { const l = T.list(v); out = l.length ? `${l.length} open task${l.length > 1 ? 's' : ''} (soonest due first):\n` + l.slice(0, a.limit || 60).map((x) => `- [ ] ${x.text}  (in ${x.note} ${x.title})`).join('\n') : 'No open tasks.'; break; }
     case 'create': { const parent = a.parent ? need(a.parent).id : null; const n = v.create({ title: a.title, body: a.body || '', parent }, 'claude'); out = `created ${n.id} ${n.title}`; break; }
     case 'update': { const n = need(a.note); const parent = a.parent === undefined ? undefined : (a.parent === '' || a.parent === null ? null : need(a.parent).id); const r = v.update(n.id, { body: a.body, title: a.title, parent }, 'claude'); out = `updated ${r.id} ${r.title}${parent !== undefined ? ' · now orbits ' + (parent ? v.meta(parent).title : 'the centre') : ''}`; break; }

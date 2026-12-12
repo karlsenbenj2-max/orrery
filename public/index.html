@@ -3,11 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Orrery</title>
 <link rel="icon" href="icon.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div id="veil" class="on"></div>
 
 <!-- ============ LOCK SCREEN ============ -->
 <section id="terms" hidden>
@@ -58,7 +60,7 @@
       <span class="row"><button class="icon" id="lockBtn" title="Lock (Ctrl+L)">🔒</button><button class="icon side-close" id="sideClose" title="Close sidebar (Ctrl+Shift+\)" aria-label="Close sidebar">‹</button></span>
     </div>
     <div class="actions">
-      <button id="newNoteBtn" title="New note (Ctrl+N)">＋ Note</button>
+      <button id="newNoteBtn" title="New star: a note orbiting the black hole (Ctrl+N)">＋ Star</button>
       <button id="dailyBtn" title="Today's daily note (Ctrl+D)">☀ Daily</button>
       <button id="galaxyBtn" title="Galaxy (Ctrl+G)">✦ Galaxy</button>
       <button id="tasksBtn" title="All tasks (Ctrl+Shift+T)">☑ Tasks <span id="taskBadge" class="badge-n" hidden></span></button>
@@ -78,7 +80,7 @@
       <!-- pause / cinematic / top-down stay as keyboard shortcuts (Space, C, T); only fullscreen is on screen -->
       <div hidden><button id="gxPause"></button><input type="range" id="gxSpeed" min="0" max="4" step="0.1" value="1"><button id="gxCine"></button><button id="gxTop"></button></div>
       <button id="gxFull" class="gx-full glass" title="Fullscreen (F11)"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M1.5 5.5v-4h4M10.5 1.5h4v4M14.5 10.5v4h-4M5.5 14.5h-4v-4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <div class="gx-legend muted">drag to orbit · scroll to zoom · click a star to fly there, again to open</div>
+      <div class="gx-legend muted">drag to orbit · scroll to zoom · click a star to open it · click the black hole for the core</div>
       <div id="tip" class="tip glass" hidden></div>
     </div>
 
@@ -90,12 +92,15 @@
         <div class="seg" id="modeSeg">
           <button data-mode="edit">Edit</button><button data-mode="split">Split</button><button data-mode="read">Read</button>
         </div>
+        <button class="icon" id="dockBtn" title="Open as a full page">⇱</button>
         <button class="icon" id="focusBtn" title="Focus mode (Ctrl+Shift+F)">⤢</button>
         <button class="icon" id="pinBtn" title="Pin">☆</button>
         <button class="icon" id="delBtn" title="Move to trash">🗑</button>
+        <button class="icon" id="closeNote" title="Close (back to the galaxy)">✕</button>
       </div>
+      <div class="planets" id="planets" hidden></div>
       <div class="panes" id="panes">
-        <div class="edwrap"><textarea id="editor" spellcheck="true" placeholder="Start writing…  [[link]]  #tag  ## Section"></textarea><div id="mirror" aria-hidden="true"></div></div>
+        <div class="edwrap"><textarea id="editor" spellcheck="true" placeholder="Start writing…   [[link]] to another note · #tag · paste an image"></textarea><div id="mirror" aria-hidden="true"></div></div>
         <article id="preview" class="md"></article>
       </div>
       <div class="status"><span id="stWords"></span><span id="stTok"></span><span id="stSave" class="muted"></span></div>
@@ -110,6 +115,9 @@
     <div class="tab-body" id="rbody"></div>
   </aside>
 </section>
+
+<!-- right-click menu (vault list) -->
+<div id="ctx" class="ctx glass" hidden></div>
 
 <!-- autocomplete -->
 <div id="ac" class="ac glass" hidden></div>

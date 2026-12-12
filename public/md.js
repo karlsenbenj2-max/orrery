@@ -8,6 +8,8 @@
     const codes = [];
     s = s.replace(/`([^`]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
     s = esc(s);
+    // pasted images live encrypted in the vault: ![name](att:ID); the app fills in src after rendering
+    s = s.replace(/!\[([^\]]*)\]\(att:([\w-]+)\)/g, (_, alt, id) => `<img class="att" data-att="${id}" alt="${alt}" title="${alt}">`);
     s = s.replace(/\[\[([^\]|#]+)(#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_, t, h, alias) => {
       const exists = ctx.exists(t.trim());
       return `<a class="wikilink${exists ? '' : ' missing'}" data-note="${t.trim()}"${h ? ` data-heading="${h.slice(1)}"` : ''}>${alias || t}${h && !alias ? ' › ' + h.slice(1) : ''}</a>`;

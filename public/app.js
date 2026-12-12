@@ -41,24 +41,69 @@
     clearTimeout(toast._t); toast._t = setTimeout(() => (t.hidden = true), ms);
   }
 
+  // ---------- screen changes ----------
+  // Going between the lock screen and a vault swaps two full-window scenes. A black veil covers the swap so
+  // the window never shows a half-drawn (white) frame while the new galaxy sizes itself and paints.
+  const veil = document.getElementById('veil');
+  const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+  async function swapScene(fn) {
+    veil.classList.add('on'); await new Promise((r) => setTimeout(r, 140));
+    try { await fn(); } finally { await frame(); await frame(); await frame(); veil.classList.remove('on'); }
+  }
+
   // ---------- LOCK SCREEN ----------
   const lockGalaxy = new Galaxy($('#lockbg'), { interactive: false });
   lockGalaxy.setData(Galaxy.demo()); lockGalaxy.speed = 4; lockGalaxy.autoOrbit = true; lockGalaxy.fit(true); lockGalaxy.cam.dist = lockGalaxy.camT.dist *= 0.8;
   let pickedVault = null;
 
   async function showLock() {
-    $('#app').hidden = true; $('#lock').hidden = false; lockGalaxy.start(); galaxy.stop();
+    if (!$('#app').hidden) return swapScene(() => { $('#app').hidden = true; return showLock(); });
+    $('#lock').hidden = false; lockGalaxy.start(); galaxy.stop();
     $('#unlockForm').hidden = true; $('#createForm').hidden = true; $('#newVaultBtn').hidden = false; $('#vaultList').hidden = false;
     const list = await api('GET', '/api/vaults').catch(() => []);
     const box = $('#vaultList'); box.replaceChildren();
     if (!list.length) { box.append(h('p', { class: 'muted', text: 'No vaults yet. Create your first encrypted vault.' })); }
     for (const v of list) {
-      box.append(h('button', { class: 'vault-item', onclick: () => pickVault(v) },
+      box.append(h('button', { class: 'vault-item', onclick: () => pickVault(v), oncontextmenu: (e) => { e.preventDefault(); vaultMenu(v, e.clientX, e.clientY); }, title: 'Right-click for more' },
         h('span', {}, h('strong', { text: v.label }), h('br'), h('small', { text: 'created ' + new Date(v.created).toLocaleDateString() })),
         v.unlocked && S.token ? h('span', { class: 'badge', text: 'unlocked' }) : h('span', { class: 'muted', text: '🔒' })));
     }
   }
-  function toLock() { S.idx = null; S.body = ''; S.cur = null; $('#editor').value = ''; $('#preview').replaceChildren(); showLock(); }
+  // ---------- delete a vault (right-click it in the list) ----------
+  function vaultMenu(v, x, y) {
+    const m = $('#ctx');
+    m.replaceChildren(h('button', { class: 'danger', text: 'Delete vault…', onclick: () => { m.hidden = true; deleteVault(v); } }));
+    m.hidden = false; m.style.left = Math.min(x, innerWidth - 200) + 'px'; m.style.top = Math.min(y, innerHeight - 60) + 'px';
+  }
+  document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#ctx')) $('#ctx').hidden = true; });
+  function deleteVault(v) {
+    const pin = h('input', { type: 'password', class: 'pin-input', inputmode: 'numeric', maxlength: '12', placeholder: 'Vault PIN', autocomplete: 'off' });
+    pin.addEventListener('input', () => { pin.value = pin.value.replace(/\D/g, '').slice(0, 12); });
+    const name = h('input', { type: 'text', placeholder: v.label, autocomplete: 'off', spellcheck: 'false' });
+    const sure = h('input', { type: 'checkbox' });
+    const err = h('div', { class: 'err' });
+    const go = h('button', { class: 'danger-solid', text: 'Delete this vault forever', disabled: true });
+    const check = () => { go.disabled = !(pin.value.length >= 6 && name.value.trim() === v.label && sure.checked); };
+    for (const el of [pin, name]) el.addEventListener('input', check); sure.addEventListener('change', check);
+    go.onclick = async () => {
+      if (!confirm(`Last check: permanently delete the vault "${v.label}" and every note, image and history snapshot in it? This cannot be undone.`)) return;
+      go.disabled = true; go.textContent = 'Deleting…'; err.textContent = '';
+      try {
+        await api('POST', '/api/vaults/delete', { vault: v.id, pin: pin.value, confirm: 'DELETE' });
+        if (S.vault === v.id) { S.vault = ''; sessionStorage.removeItem('orrery.v'); }
+        closeDialog(); toast(`Vault "${v.label}" deleted`); showLock();
+      } catch (e2) { err.textContent = e2.message; pin.value = ''; go.textContent = 'Delete this vault forever'; check(); }
+    };
+    dialog('Delete vault', [
+      h('p', { class: 'warn-box', text: `This permanently deletes "${v.label}": every note, image and history snapshot. There is no undo and no recovery. Export it first (Settings › Export) if you might want anything back.` }),
+      h('label', {}, 'Vault PIN', pin),
+      h('label', {}, `Type the vault name (${v.label})`, name),
+      h('label', { class: 'chk' }, sure, h('span', { text: 'I understand this cannot be undone' })),
+      err, h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, h('button', { text: 'Cancel', onclick: closeDialog }), go)]);
+    setTimeout(() => pin.focus(), 30);
+  }
+
+  function toLock() { dropImages(); S.idx = null; S.body = ''; S.cur = null; $('#editor').value = ''; $('#preview').replaceChildren(); showLock(); }
 
   async function pickVault(v) {
     if (v.unlocked && S.token) { S.vault = v.id; sessionStorage.setItem('orrery.v', v.id); return enterApp(); }
@@ -109,8 +154,9 @@
 
   // ---------- APP ----------
   const galaxy = new Galaxy($('#galaxy'), {
-    onOpen: (id, heading) => openNote(id, heading),
-    onSelect: (id) => { S.sel = id; },
+    onOpen: (id) => openNote(id, { dock: true }),
+    onSelect: (id) => { S.sel = id; openNote(id, { dock: true }); },
+    onSun: () => { if (S.idx && S.idx.core && S.notes.has(S.idx.core)) openNote(S.idx.core, { dock: true }); },
     onHover: (b, x, y) => showTip(b, x, y),
   });
 
@@ -154,9 +200,11 @@
   async function enterApp() {
     await loadIndex();
     await checkAiConsent().catch(() => { });
-    $('#lock').hidden = true; $('#app').hidden = false; lockGalaxy.stop();
-    $('#vaultLabel').textContent = S.idx.label;
-    showGalaxy();
+    await swapScene(() => {
+      $('#lock').hidden = true; $('#app').hidden = false; lockGalaxy.stop();
+      $('#vaultLabel').textContent = S.idx.label;
+      $('#main').classList.remove('dock'); showGalaxy();
+    });
     const fresh = [...S.notes.values()].filter(unseenClaude);
     if (fresh.length) toast(`Claude changed ${fresh.length} note${fresh.length > 1 ? 's' : ''} since you last looked — marked ✦ in the list`);
   }
@@ -173,7 +221,8 @@
   const byClaude = (n) => n.by === 'claude' || n.by === 'claude-auto';
   const unseenClaude = (n) => byClaude(n) && n.by !== 'claude-auto' && (seen()[n.id] || 0) < n.updated;
   function markSeen(id) { const s = seen(); s[id] = Date.now(); localStorage.setItem(seenKey(), JSON.stringify(s)); }
-  function refreshAll() { renderTree(); renderTrash(); renderStats(); galaxy.setData({ topic: S.idx.topic, notes: [...S.notes.values()] }); fillParentSel(); refreshTaskBadge(); }
+  const starNotes = () => [...S.notes.values()].filter((n) => !n.core);
+  function refreshAll() { renderTree(); renderTrash(); renderStats(); galaxy.setData({ topic: S.idx.topic, notes: starNotes() }); fillParentSel(); refreshTaskBadge(); if (S.cur) renderPlanets(); }
   const titleIdx = () => new Map([...S.notes.values()].map((n) => [n.title.toLowerCase(), n]));
 
   function renderStats() {
@@ -190,12 +239,15 @@
       return;
     }
     const kids = new Map();
-    for (const n of S.notes.values()) { const p = n.parent && S.notes.has(n.parent) ? n.parent : ''; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(n); }
+    for (const n of S.notes.values()) { if (n.core) continue; const p = n.parent && S.notes.has(n.parent) ? n.parent : ''; if (!kids.has(p)) kids.set(p, []); kids.get(p).push(n); }
+    const core = S.idx.core && S.notes.get(S.idx.core);
+    if (core) box.append(h('div', { class: 'item core' + (core.id === S.cur ? ' on' : ''), title: 'The core: what this vault is about (the black hole)', onclick: () => openNote(core.id) },
+      h('span', { class: 'tw' }), h('span', { class: 'hole' }), h('span', { class: 't', text: core.title }), h('span', { class: 'n', text: 'core' })));
     for (const l of kids.values()) l.sort((a, b) => (b.pinned - a.pinned) || a.title.localeCompare(b.title));
     const build = (pid, parentEl) => {
       for (const n of kids.get(pid) || []) {
         const has = kids.has(n.id), open = !S.collapsed.has(n.id);
-        const star = h('span', { class: 'star' }); const col = Galaxy.colorOf(n);
+        const star = h('span', { class: n.parent ? 'star planet' : 'star' }); const col = Galaxy.colorOf(n);
         star.style.background = `rgb(${col})`; star.style.boxShadow = `0 0 8px rgba(${col},0.9)`;
         const item = h('div', { class: 'item' + (n.id === S.cur ? ' on' : ''), draggable: 'true', title: n.dg.gist || n.title },
           h('span', { class: 'tw', text: has ? (open ? '▾' : '▸') : '', onclick: (e) => { e.stopPropagation(); toggleCollapse(n.id); } }),
@@ -220,7 +272,7 @@
 
   async function setParent(id, parent) {
     if (!id || id === parent) return;
-    try { const m = await api('PUT', V('note/' + id), { parent }); S.notes.set(id, m); refreshAll(); toast(parent ? `“${m.title}” now orbits “${S.notes.get(parent).title}”` : `“${m.title}” now orbits the sun`); }
+    try { const m = await api('PUT', V('note/' + id), { parent }); S.notes.set(id, m); refreshAll(); toast(parent ? `“${m.title}” is now a planet of “${S.notes.get(parent).title}”` : `“${m.title}” is now a star orbiting the black hole`); }
     catch (e) { toast(e.message); }
   }
 
@@ -245,10 +297,23 @@
   $('#search').onkeydown = (e) => { if (e.key === 'Escape') { $('#search').value = ''; $('#search').oninput(); } };
 
   // ---------- galaxy view ----------
+  // the galaxy fills the window under glass panels: keep its centre in the part you can actually see
+  function layoutGalaxy() {
+    requestAnimationFrame(() => {
+      const app = $('#app'), L = $('#left'), N = $('#noteView');
+      const left = getComputedStyle(L).display !== 'none' && !app.classList.contains('focus') ? L.getBoundingClientRect().right : 0;
+      const right = $('#main').classList.contains('dock') && !N.hidden ? innerWidth - N.getBoundingClientRect().left : 0;
+      galaxy.setInsets(left, right);
+    });
+  }
+  window.addEventListener('resize', layoutGalaxy);
   function showGalaxy() {
     flushSave();
+    const wasDocked = $('#main').classList.contains('dock');
+    $('#main').classList.remove('dock');
     $('#noteView').hidden = true; $('#galaxyView').hidden = false; $('#app').classList.add('no-right'); $('#app').classList.remove('focus');
-    galaxy.start(); if (S.cur) galaxy.focus(S.cur);
+    galaxy.start(); if (S.cur && !wasDocked) galaxy.focus(S.cur);
+    layoutGalaxy();
   }
   function showTip(b, x, y) {
     const tip = $('#tip');
@@ -258,7 +323,7 @@
     tip.replaceChildren(
       h('b', { text: b.kind === 'star' ? n.title : `${n.title} › ${b.name}` }),
       h('div', { text: n.dg.gist || '' }),
-      h('div', { class: 'k', text: `${n.tags.map((t) => '#' + t).join(' ')}  ~${fmtK(n.tok)} tok · ${star.planets.length} planets · ${star.children.length} sub-systems · ${ago(n.updated)}` }));
+      h('div', { class: 'k', text: `${n.tags.map((t) => '#' + t).join(' ')}  ~${fmtK(n.tok)} tok · ${star.children.length} planet${star.children.length === 1 ? '' : 's'} · ${ago(n.updated)}` }));
     tip.hidden = false;
     tip.style.left = Math.min(window.innerWidth - 340, x + 16) + 'px'; tip.style.top = Math.min(window.innerHeight - 120, y + 12) + 'px';
   }
@@ -274,12 +339,23 @@
   $('#galaxyBtn').onclick = showGalaxy; $('#backGalaxy').onclick = showGalaxy;
 
   // ---------- note view ----------
-  async function openNote(id, heading) {
+  // opts.dock: show the note in a panel on the right with the galaxy still running beside it. Opening a note
+  // while the galaxy is on screen docks it; the ⤢ button switches between the panel and a full page.
+  async function openNote(id, opts = {}) {
     if (!S.notes.has(id)) return;
+    if (typeof opts === 'string') opts = { heading: opts };
+    const heading = opts.heading;
+    const dock = opts.dock !== undefined ? opts.dock : !$('#galaxyView').hidden;
     await flushSave();
     const r = await api('GET', V('note/' + id));
     S.cur = id; S.body = r.body; S.backlinks = r.backlinks; S.view = r.view; S.notes.set(id, r.meta); markSeen(id);
-    $('#galaxyView').hidden = true; $('#noteView').hidden = false; $('#app').classList.remove('no-right'); galaxy.stop();
+    $('#main').classList.toggle('dock', dock); $('#tip').hidden = true;
+    $('#dockBtn').title = dock ? 'Open as a full page' : 'Show beside the galaxy';
+    if (dock) {
+      $('#galaxyView').hidden = false; $('#noteView').hidden = false; $('#app').classList.add('no-right'); galaxy.start();
+      if (!r.meta.core && galaxy.byNote && galaxy.byNote.get(id) && galaxy.selected !== id) galaxy.focus(id);
+    } else { $('#galaxyView').hidden = true; $('#noteView').hidden = false; $('#app').classList.remove('no-right'); galaxy.stop(); }
+    $('#noteView').classList.toggle('core', !!r.meta.core); layoutGalaxy();
     $('#titleInput').value = r.meta.title; $('#editor').value = r.body;
     $('#pinBtn').textContent = r.meta.pinned ? '★' : '☆';
     // the built-in guide: read-only, can't be deleted, moved or renamed
@@ -287,12 +363,113 @@
     $('#noteView').classList.toggle('system', sys);
     $('#editor').readOnly = sys; $('#titleInput').readOnly = sys;
     for (const id of ['#delBtn', '#pinBtn', '#parentSel', '#modeSeg']) { const el = $(id); if (el) el.hidden = sys; }
-    if (sys) { $('#panes').className = 'panes read'; renderPreview(); renderRight(); renderTree(); fillParentSel(); renderStatus(); galaxy.setSelected(id); return; }
-    setMode(S.mode); renderPreview(); renderRight(); renderTree(); fillParentSel(); renderStatus();
+    $('#parentSel').hidden = sys || !!r.meta.core;
+    if (sys) { $('#panes').className = 'panes read'; renderPreview(); renderRight(); renderTree(); fillParentSel(); renderStatus(); renderPlanets(); galaxy.setSelected(id); return; }
+    setMode(S.mode); renderPreview(); renderRight(); renderTree(); fillParentSel(); renderStatus(); renderPlanets();
     galaxy.setSelected(id);
     if (heading) setTimeout(() => jumpTo(heading), 30);
-    else if (S.mode !== 'read') $('#editor').focus();
+    else if (S.mode !== 'read' && !dock) $('#editor').focus();
   }
+  $('#dockBtn').onclick = () => { if (S.cur) openNote(S.cur, { dock: !$('#main').classList.contains('dock') }); };
+  $('#closeNote').onclick = showGalaxy;
+
+  // ---------- planets: a note's sub-notes ----------
+  // The simple way to build the galaxy: "＋ Planet" makes a new note that orbits this one. No headings needed.
+  function renderPlanets() {
+    const box = $('#planets'), n = S.notes.get(S.cur);
+    if (!box) return;
+    if (!n || n.system) { box.hidden = true; return; }
+    box.hidden = false;
+    const kids = [...S.notes.values()].filter((c) => c.parent === n.id && !c.core).sort((a, b) => a.created - b.created);
+    const parent = n.parent && S.notes.get(n.parent);
+    const chips = [];
+    if (n.core) chips.push(h('span', { class: 'pl-label', text: 'Core · ' + [...S.notes.values()].filter((c) => !c.parent && !c.core).length + ' stars orbit it' }));
+    else {
+      chips.push(h('span', { class: 'pl-label', text: parent ? 'Planet of' : 'Star' }));
+      if (parent) chips.push(h('button', { class: 'chip up', text: '↖ ' + parent.title, onclick: () => openNote(parent.id) }));
+      chips.push(h('span', { class: 'pl-label', text: kids.length ? 'Planets' : 'No planets yet' }));
+      for (const c of kids) chips.push(h('button', { class: 'chip', text: '● ' + c.title, title: c.dg.gist || c.title, onclick: () => openNote(c.id) }));
+    }
+    const add = h('button', { class: 'chip add', text: n.core ? '＋ Star' : '＋ Planet', title: n.core ? 'A new note orbiting the black hole' : 'A new note that orbits this one' });
+    add.onclick = () => {
+      const inp = h('input', { class: 'chip-input', placeholder: n.core ? 'New star title…' : 'New planet title…', maxlength: '120' });
+      add.replaceWith(inp); inp.focus();
+      let fired = false;
+      const done = async (ok) => {
+        if (fired) return; fired = true;
+        const t = inp.value.trim(); inp.disabled = true;
+        if (ok && t) {
+          try {
+            const m = await api('POST', V('note'), { title: t, body: `# ${t}\n\n`, parent: n.core ? null : n.id });
+            S.notes.set(m.id, m); refreshAll(); toast(n.core ? `New star “${m.title}”` : `New planet “${m.title}” orbits “${n.title}”`);
+          } catch (e) { toast(e.message); }
+        }
+        renderPlanets();
+      };
+      inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); done(true); } else if (e.key === 'Escape') { e.preventDefault(); done(false); } };
+      inp.onblur = () => done(!!inp.value.trim());
+    };
+    chips.push(add);
+    box.replaceChildren(...chips);
+  }
+
+  // ---------- images: paste or drop into a note; stored encrypted, shown inline, readable by Claude ----------
+  const imgCache = new Map();
+  function dropImages() { for (const u of imgCache.values()) URL.revokeObjectURL(u); imgCache.clear(); }
+  async function imgURL(id) {
+    if (imgCache.has(id)) return imgCache.get(id);
+    const r = await fetch(V('att/' + id), { headers: { 'x-orrery': '1', 'x-session': S.token } });
+    if (!r.ok) throw new Error('image missing');
+    const u = URL.createObjectURL(await r.blob()); imgCache.set(id, u); return u;
+  }
+  function hydrateImages(root) {
+    for (const im of root.querySelectorAll('img.att:not([src])')) {
+      imgURL(im.dataset.att).then((u) => (im.src = u)).catch(() => { im.replaceWith(h('span', { class: 'img-missing', text: '🖼 image not found' })); });
+      im.onclick = () => { const big = h('img', { class: 'att-big', src: im.src, alt: im.alt }); dialog(im.alt || 'Image', [big]); };
+    }
+  }
+  // shrink very large pictures before they are stored (keeps the vault small and Claude's view sharp enough)
+  async function prepImage(file) {
+    const MAX = 2000;
+    let blob = file, mime = file.type;
+    try {
+      const bm = await createImageBitmap(file), big = Math.max(bm.width, bm.height);
+      if (big > MAX || file.size > 4e6) {
+        const k = Math.min(1, MAX / big), c = document.createElement('canvas'); c.width = Math.round(bm.width * k); c.height = Math.round(bm.height * k);
+        c.getContext('2d').drawImage(bm, 0, 0, c.width, c.height);
+        blob = await new Promise((res) => c.toBlob(res, 'image/png'));
+        mime = 'image/png';
+        if (blob.size > 4e6) { blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.9)); mime = 'image/jpeg'; }
+      }
+    } catch { }
+    const b64 = await new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.readAsDataURL(blob); });
+    return { data: b64, mime };
+  }
+  async function insertImages(files) {
+    if (!S.cur || S.notes.get(S.cur)?.system) return;
+    const ed = $('#editor');
+    for (const file of files) {
+      if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) continue;
+      $('#stSave').textContent = 'encrypting image…';
+      try {
+        const { data, mime } = await prepImage(file);
+        const name = (file.name && !/^image\.\w+$/.test(file.name) ? file.name.replace(/\.[^.]+$/, '') : 'pasted image ' + new Date().toLocaleString()).replace(/[\[\]]/g, '');
+        const { id } = await api('POST', V('att'), { data, mime, name });
+        const md = `![${name}](att:${id})`, at = ed.selectionStart ?? ed.value.length;
+        const pre = at > 0 && ed.value[at - 1] !== '\n' ? '\n' : '';
+        ed.setRangeText(pre + md + '\n', at, ed.selectionEnd ?? at, 'end');
+        onEdit(); toast('Image added · encrypted in the vault');
+      } catch (e) { toast('Could not add image: ' + e.message); }
+    }
+  }
+  $('#editor').addEventListener('paste', (e) => {
+    const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+    if (files.length) { e.preventDefault(); insertImages(files); }
+  });
+  $('#noteView').addEventListener('drop', (e) => {
+    const files = [...(e.dataTransfer?.files || [])].filter((f) => f.type.startsWith('image/'));
+    if (files.length && S.cur) { e.preventDefault(); e.stopPropagation(); if (S.mode === 'read') setMode('edit'); insertImages(files); }
+  });
   async function openByTitle(title, heading) {
     const n = titleIdx().get(title.toLowerCase());
     if (n) return openNote(n.id, heading);
@@ -304,8 +481,8 @@
     const cur = S.notes.get(S.cur); if (!cur) return;
     const bad = new Set([S.cur]); let grew = true;
     while (grew) { grew = false; for (const n of S.notes.values()) if (n.parent && bad.has(n.parent) && !bad.has(n.id)) { bad.add(n.id); grew = true; } }
-    sel.replaceChildren(h('option', { value: '', text: '☀ orbits the sun' }),
-      ...[...S.notes.values()].filter((n) => !bad.has(n.id)).sort((a, b) => a.title.localeCompare(b.title)).map((n) => h('option', { value: n.id, text: '↻ ' + n.title })));
+    sel.replaceChildren(h('option', { value: '', text: '✦ Star (orbits the black hole)' }),
+      ...[...S.notes.values()].filter((n) => !bad.has(n.id) && !n.core && !n.system).sort((a, b) => a.title.localeCompare(b.title)).map((n) => h('option', { value: n.id, text: '● Planet of ' + n.title })));
     sel.value = cur.parent || '';
   }
   $('#parentSel').onchange = (e) => setParent(S.cur, e.target.value || null);
@@ -322,7 +499,7 @@
     if (S.mode === 'edit') return;
     const ti = titleIdx();
     $('#preview').innerHTML = MD.render(S.body, { exists: (t) => ti.has(t.toLowerCase()) });
-    decorateDue($('#preview'));
+    decorateDue($('#preview')); hydrateImages($('#preview'));
   }
   $('#preview').onclick = (e) => {
     const a = e.target.closest('a.wikilink');
@@ -363,7 +540,7 @@
       if (title && S.cur === id && document.activeElement !== $('#titleInput')) $('#titleInput').value = m.title;
       if (S.tab === 'outline' && S.cur === id) renderRight();
       renderStatus(); renderTree($('#search').value.trim() ? undefined : undefined);
-      galaxy.setData({ topic: S.idx.topic, notes: [...S.notes.values()] }); renderStats();
+      galaxy.setData({ topic: S.idx.topic, notes: starNotes() }); renderStats(); renderPlanets();
       if (S.tab !== 'outline') api('GET', V('note/' + id)).then((r) => { if (S.cur === id) { S.view = r.view; S.backlinks = r.backlinks; renderRight(); renderStatus(); } });
     }).catch((e) => { S.dirty = true; $('#stSave').textContent = 'save failed: ' + e.message; }).finally(() => (saving = null));
     await saving;
@@ -523,8 +700,8 @@
     if (!n) return box.replaceChildren();
     if (S.tab === 'outline') {
       const heads = [...S.body.matchAll(/^(#{1,6})\s+(.+?)\s*#*$/gm)];
-      box.replaceChildren(h('h4', { text: 'Outline · planets & moons' }),
-        ...(heads.length ? heads.map((m) => { const d = h('div', { class: 'ol-item', text: (m[1].length >= 3 ? '☾ ' : m[1].length === 2 ? '● ' : '☀ ') + m[2], onclick: () => jumpTo(m[2]) }); d.style.paddingLeft = (m[1].length - 1) * 12 + 6 + 'px'; return d; }) : [h('p', { class: 'muted', text: 'Add ## headings to give this star planets.' })]),
+      box.replaceChildren(h('h4', { text: 'Outline' }),
+        ...(heads.length ? heads.map((m) => { const d = h('div', { class: 'ol-item', text: (m[1].length >= 3 ? '☾ ' : m[1].length === 2 ? '● ' : '☀ ') + m[2], onclick: () => jumpTo(m[2]) }); d.style.paddingLeft = (m[1].length - 1) * 12 + 6 + 'px'; return d; }) : [h('p', { class: 'muted', text: 'No headings. To add parts to this note, use ＋ Planet above the text.' })]),
         h('h4', { text: 'Tags' }), h('div', {}, ...(n.tags.length ? n.tags.map((t) => h('span', { class: 'lnk', text: '#' + t + ' ', onclick: () => { $('#search').value = 'tag:' + t; $('#search').oninput(); } })) : [h('span', { class: 'muted', text: 'none' })])),
         h('h4', { text: 'Info' }), h('div', { class: 'muted', text: `created ${new Date(n.created).toLocaleString()}\nupdated ${ago(n.updated)}${n.dg.tasks ? '\ntasks ' + n.dg.tasks : ''}` }));
       box.lastChild.style.whiteSpace = 'pre-line';
@@ -595,7 +772,7 @@
     const save = async () => {
       const r = await api('PUT', V('settings'), { topic: topic.value, autoLockMin: +auto.value, bridge: br.checked, bridgeWrite: bw.checked, autoSum: as.checked, aiConsent: consented || undefined });
       api('GET', V('autosum')).then(showAuto).catch(() => { });
-      S.idx.topic = r.topic; S.idx.settings = r.settings; refreshAll(); toast('Settings saved');
+      S.idx.topic = r.topic; S.idx.settings = r.settings; await loadIndex(); toast('Settings saved');
     };
     // Turning on anything that lets AI see or change notes asks for informed consent first (Terms of Use §6).
     const consent = {
@@ -621,7 +798,7 @@
     const log = await api('GET', V('log')), terms = await api('GET', '/api/terms');
     dialog('Settings', [
       h('h3', { text: 'Vault' }),
-      h('label', {}, 'Topic (the sun)', topic),
+      h('label', {}, 'Topic (the black hole: also the core note’s title)', topic),
       h('label', {}, 'Auto-lock after idle (minutes)', auto),
       h('label', {}, 'Privacy shield when window loses focus', shield),
       h('label', {}, 'Save power in the background: slow the galaxy to 15 fps while Orrery isn\'t the active window', bgf),
@@ -800,7 +977,7 @@
   // sidebar open / closed, remembered between sessions
   function toggleSide(open) {
     const hide = open === undefined ? !$('#app').classList.contains('hide-left') : !open;
-    $('#app').classList.toggle('hide-left', hide); localStorage.setItem('orrery.sideHidden', hide ? '1' : '0');
+    $('#app').classList.toggle('hide-left', hide); localStorage.setItem('orrery.sideHidden', hide ? '1' : '0'); layoutGalaxy();
   }
   $('#sideClose').onclick = () => toggleSide(false); $('#sideOpen').onclick = () => toggleSide(true);
   if (localStorage.getItem('orrery.sideHidden') === '1') $('#app').classList.add('hide-left');
@@ -808,7 +985,9 @@
   $('#switchVault').onclick = async () => { await flushSave(); showLock(); };
 
   const commands = [
-    { name: 'New note', key: 'Ctrl+N', run: () => newNote() },
+    { name: 'New star (note)', key: 'Ctrl+N', run: () => newNote() },
+    { name: 'New planet of this note', run: () => { if (S.cur) { const b = $('#planets .chip.add'); if (b) b.click(); } } },
+    { name: 'Open the core (black hole) note', run: () => S.idx.core && openNote(S.idx.core) },
     { name: 'New note from template', key: 'Ctrl+Shift+N', run: openTemplates },
     { name: 'Open today\'s daily note', key: 'Ctrl+D', run: dailyNote },
     { name: 'Tasks: everything to do', key: 'Ctrl+Shift+T', run: openTasks },
@@ -884,6 +1063,7 @@
   document.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
   document.addEventListener('drop', async (e) => {
     if (!e.dataTransfer.files.length || $('#app').hidden) return;
+    if ([...e.dataTransfer.files].every((f) => f.type.startsWith('image/'))) { if (S.cur && !$('#noteView').hidden) { e.preventDefault(); insertImages([...e.dataTransfer.files]); } return; }
     e.preventDefault();
     let n = 0;
     for (const f of e.dataTransfer.files) {
@@ -955,7 +1135,7 @@
   async function ensureTerms() {
     const t = await api('GET', '/api/terms');
     if (t.accepted) return;
-    $('#lock').hidden = true; $('#app').hidden = true; $('#terms').hidden = false;
+    $('#lock').hidden = true; $('#app').hidden = true; $('#terms').hidden = false; veil.classList.remove('on');
     $('#termsText').innerHTML = MD.render(t.text, { exists: () => true });
     const check = $('#termsCheck'), agree = $('#termsAgree'), box = $('#termsText');
     check.checked = false; check.disabled = true; agree.disabled = true; box.scrollTop = 0;
@@ -980,10 +1160,11 @@
   }
 
   (async () => {
-    await ensureTerms();
+    try { await ensureTerms(); } catch { veil.classList.remove('on'); }
     if (S.token && S.vault) {
       try { await enterApp(); return; } catch { }
     }
-    showLock();
+    await showLock().catch(() => { });
+    await frame(); await frame(); veil.classList.remove('on');
   })();
 })();

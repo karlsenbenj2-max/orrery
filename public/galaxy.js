@@ -1,7 +1,7 @@
 // The information galaxy, in 3D.
 // A black hole (the vault topic) sits at the core. Every point of light is one of your notes,
 // grouped into labelled clusters by its first tag and woven together by thin threads.
-// Zoom in on a note to see its system: ## headings = planets, ### = moons, child notes orbit it.
+// A note's planets are its sub-notes: smaller, softer stars that orbit it. The black hole is the core note.
 // Camera: drag to orbit, scroll to zoom, click to focus.
 (function () {
   const TAU = Math.PI * 2;
@@ -36,13 +36,14 @@
       this.c = canvas; this.ctx = canvas.getContext('2d');
       this.opts = opts; this.interactive = opts.interactive !== false;
       this.speed = 1; this.paused = false; this.autoOrbit = !!opts.autoOrbit;
+      this.ox = 0; this.oxT = 0; // the projection centre sits this many px right of the canvas centre (glass panels cover the edges)
       this.cam = { yaw: 0.5, pitch: 0.32, dist: 2600, tx: 0, ty: 0, tz: 0 };
       this.camT = { ...this.cam };
       this.follow = null; this.hover = null; this.selected = null; this.highlight = null;
       this.t = 0; this.last = performance.now(); this.fps = 60;
       this.bodies = []; this.root = null; this.sprites = new Map(); this.clusters = []; this.edges = []; this.comets = [];
-      this.resize(); this.makeBackdrop();
-      this._ro = new ResizeObserver(() => { this.resize(); clearTimeout(this._bdT); this._bdT = setTimeout(() => this.makeBackdrop(), 150); });
+      this.resize();
+      this._ro = new ResizeObserver(() => this.resize());
       this._ro.observe(canvas);
       if (this.interactive) this.bind();
       // build the shared accretion-disc texture while the browser is idle, not on the first frame that needs it
@@ -59,146 +60,180 @@
       if (this.root && prevW <= 2 && this.w > 2 && !this.follow) this.fit(true);
     }
 
-    // Pure black space with drifting grey smoke (fractal noise), strongest toward the edges.
-    // Painted once per size at full screen resolution: the smoke is worked out on a small grid, blurred
-    // smooth (no blocky interpolation), then scaled up softly and dithered so dark gradients never band.
-    makeBackdrop() {
-      const dpr = this.dpr || 1, k = Math.min(dpr, Math.sqrt(4.5e6 / Math.max(1, this.w * this.h * 1.2544)));
-      const W = Math.max(2, Math.round(this.w * 1.12 * k)), H = Math.max(2, Math.round(this.h * 1.12 * k)), R = rand(11);
-      // 1 · smoke on a small grid
-      const sw = Math.max(2, Math.round(W / 4)), sh = Math.max(2, Math.round(H / 4));
-      const sc = document.createElement('canvas'); sc.width = sw; sc.height = sh;
-      const sg = sc.getContext('2d'); sg.imageSmoothingEnabled = true; sg.imageSmoothingQuality = 'high';
-      sg.fillStyle = '#000'; sg.fillRect(0, 0, sw, sh); sg.globalCompositeOperation = 'lighter';
-      for (let o = 0; o < 6; o++) { // octaves of value noise; each is blurred so its grid never shows
-        const nw = 3 << o, nh = Math.max(2, Math.round(nw * sh / sw)), oc = document.createElement('canvas');
-        oc.width = nw; oc.height = nh;
-        const og = oc.getContext('2d'), img = og.createImageData(nw, nh);
-        for (let i = 0; i < nw * nh; i++) { const v = Math.pow(R(), 1.6) * 255; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
-        og.putImageData(img, 0, 0);
-        sg.globalAlpha = [0.55, 0.42, 0.28, 0.16, 0.09, 0.05][o];
-        sg.filter = `blur(${(sw / nw) * 0.55}px)`;
-        sg.drawImage(oc, -sw * 0.05, -sh * 0.05, sw * 1.1, sh * 1.1);
-      }
-      sg.filter = 'none'; sg.globalCompositeOperation = 'source-over'; sg.globalAlpha = 1;
-      // contrast curve: keep only the denser wisps, as smoke (in floats, written with a tiny dither)
-      const d = sg.getImageData(0, 0, sw, sh), px = d.data;
-      for (let y = 0; y < sh; y++) for (let x = 0; x < sw; x++) {
-        const i = (y * sw + x) * 4, v = px[i] / 255, ux = x / sw, uy = y / sh;
-        // smoke lives in the lower-left and right; the centre stays clean for the notes
-        const m = Math.max(Math.exp(-(((ux - 0.08) ** 2) / 0.09 + ((uy - 0.85) ** 2) / 0.12)), 0.85 * Math.exp(-(((ux - 0.97) ** 2) / 0.05 + ((uy - 0.45) ** 2) / 0.25)), 0.35 * Math.exp(-(((ux - 0.6) ** 2) / 0.2 + ((uy - 0.05) ** 2) / 0.04)));
-        const c = clamp((v - 0.42) / 0.5, 0, 1) ** 1.4 * m * 70;
-        px[i] = px[i + 1] = px[i + 2] = c; px[i + 3] = 255;
-      }
-      sg.putImageData(d, 0, 0);
-      // 2 · the full-resolution sky
-      const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
-      const g = cv.getContext('2d');
-      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
-      g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-      g.filter = 'blur(3px)'; g.drawImage(sc, -6, -6, W + 12, H + 12); g.filter = 'none';
-      this.paintSky(g, W, H, k);
-      // 3 · dither: a whisper of noise breaks up the 8-bit steps in the dark gradients
-      const D = g.getImageData(0, 0, W, H), q = D.data; let seed = 1234567;
-      for (let i = 0; i < q.length; i += 4) {
-        seed = (seed * 1664525 + 1013904223) >>> 0; const n = ((seed >>> 24) / 255 - 0.5) * 2.2;
-        if (q[i] + q[i + 1] + q[i + 2] === 0) continue; // pure black stays pure black
-        q[i] += n; q[i + 1] += n; q[i + 2] += n;
-      }
-      g.putImageData(D, 0, 0);
-      this.backdrop = cv;
-      this.makeBgStars();
-    }
-
-    // The far sky, painted once: a faint band of our own galaxy with a dark dust lane through it, and a
-    // handful of other galaxies far away. Kept dim so the notes always stay the brightest thing on screen.
-    paintSky(g, W, H, k = 1) {
-      const R = rand(77), S = Math.min(W, H);
-      // soft puffs come from one pre-drawn sprite per colour: hundreds of live gradients stacked up would
-      // also stack the browser's gradient dither into visible stripes
+    // ---------- the far sky ----------
+    // A real sky: a whole sphere round the scene that turns with the camera, never a flat wallpaper.
+    // The smooth part (Milky Way band, its dust lane, nebulae, distant galaxies) is painted once into an
+    // equirectangular map, with the band along the map's equator so nothing is stretched, and drawn every
+    // frame by a tiny WebGL shader. Stars are real points on the sphere, projected sharp every frame.
+    static skyMap() {
+      if (Galaxy._skyMap !== undefined) return Galaxy._skyMap;
+      const W = 4096, H = 2048, R = rand(11), cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+      const g = cv.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+      // soft puffs from one pre-drawn sprite per colour (stacked live gradients would stack their dither into stripes)
       const sprites = {}, sprite = (col) => {
         if (sprites[col]) return sprites[col];
         const c = document.createElement('canvas'); c.width = c.height = 256;
         const x = c.getContext('2d'), img = x.createImageData(256, 256), [cr, cg, cb] = col.split(',').map(Number);
         for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) {
-          const d = Math.hypot(i - 127.5, j - 127.5) / 128, o = (j * 256 + i) * 4;
-          img.data[o] = cr; img.data[o + 1] = cg; img.data[o + 2] = cb; img.data[o + 3] = Math.max(0, 1 - d) * 255;
+          const d = Math.hypot(i - 127.5, j - 127.5) / 128, o = (j * 256 + i) * 4, a = Math.max(0, 1 - d);
+          img.data[o] = cr; img.data[o + 1] = cg; img.data[o + 2] = cb; img.data[o + 3] = a * a * (3 - 2 * a) * 255;
         }
         x.putImageData(img, 0, 0); return (sprites[col] = c);
       };
-      const puff = (x, y, r, col, a) => { g.globalAlpha = Math.min(1, a); g.drawImage(sprite(col), x - r, y - r, r * 2, r * 2); g.globalAlpha = 1; };
-      // band from lower-left to upper-right, bowed a little, brightest a third of the way along
-      const band = (t) => { const x = -0.1 + 1.2 * t, y = 0.86 - 0.7 * t + 0.12 * Math.sin(t * Math.PI); return [x * W, y * H]; };
+      // a puff at (x, y), wrapped round the seam and widened by 1/cos(latitude) so it looks round on the sky
+      const puff = (x, y, r, col, a) => {
+        const lat = (0.5 - y / H) * Math.PI, sx = 1 / Math.max(0.2, Math.cos(lat));
+        g.globalAlpha = Math.min(1, a);
+        for (const ox of [-W, 0, W]) if (x + ox + r * sx > 0 && x + ox - r * sx < W) g.drawImage(sprite(col), x + ox - r * sx, y - r, r * 2 * sx, r * 2);
+        g.globalAlpha = 1;
+      };
+      const deg = H / 180;
+      // 1 · faint smoke everywhere (tileable fractal noise), a little stronger near the band
+      const nw = 1024, nh = 512, nc = document.createElement('canvas'); nc.width = nw; nc.height = nh;
+      const ng = nc.getContext('2d'), img = ng.createImageData(nw, nh), noise = makeNoise(5), noise2 = makeNoise(9);
+      for (let y = 0; y < nh; y++) {
+        const lat = (0.5 - y / nh) * 180, band = Math.exp(-(lat * lat) / 260), pole = 1 - smooth(55, 85, Math.abs(lat));
+        for (let x = 0; x < nw; x++) {
+          const v = noise(x / 64, y / 64, nw / 64, 5), w = noise2(x / 40, y / 40, nw / 40, 4);
+          const sm = clamp((v - 0.46) / 0.4, 0, 1) ** 1.6 * (0.35 + 0.9 * band) * pole;
+          const o = (y * nw + x) * 4, warm = w > 0.5;
+          img.data[o] = sm * (warm ? 62 : 46); img.data[o + 1] = sm * (warm ? 52 : 46); img.data[o + 2] = sm * (warm ? 44 : 58); img.data[o + 3] = 255;
+        }
+      }
+      ng.putImageData(img, 0, 0);
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';
+      g.filter = 'blur(6px)'; g.drawImage(nc, 0, 0, W, H); g.filter = 'none';
+      // 2 · the Milky Way band, brightest towards its core, with a dark dust lane down the middle
       g.globalCompositeOperation = 'lighter';
-      for (let i = 0; i < 260; i++) {
-        const t = R(), [bx, by] = band(t), core = Math.exp(-((t - 0.36) ** 2) / 0.05);
-        const x = bx + gauss(R) * S * 0.05, y = by + gauss(R) * S * 0.07, r = S * (0.04 + R() * 0.1);
-        const col = R() < 0.3 + core * 0.4 ? '255,214,170' : R() < 0.5 ? '170,185,255' : '200,170,235';
-        puff(x, y, r, col, (0.02 + 0.045 * core) * (0.5 + R()));
-      }
-      // countless unresolved stars inside the band
-      for (let i = 0; i < 2600; i++) {
-        const t = R(), [bx, by] = band(t), x = bx + gauss(R) * S * 0.06, y = by + gauss(R) * S * 0.08, v = 120 + R() * 120;
-        g.fillStyle = `rgba(${v | 0},${v | 0},${(v + 20) | 0},${0.15 + R() * 0.35})`; g.beginPath(); g.arc(x, y, (0.35 + R() * 0.3) * k, 0, TAU); g.fill();
-      }
-      // dark dust lane along the middle of the band
-      g.globalCompositeOperation = 'source-over';
-      for (let i = 0; i < 140; i++) {
-        const t = R(), [bx, by] = band(t), x = bx + gauss(R) * S * 0.018 + S * 0.012, y = by + gauss(R) * S * 0.02;
-        puff(x, y, S * (0.015 + R() * 0.04), '0,0,0', 0.18 + R() * 0.2);
-      }
-      // distant galaxies: small tilted spirals and ellipticals, never in the middle where the notes are
-      g.globalCompositeOperation = 'lighter';
-      let made = 0, tries = 0;
-      while (made < 7 && tries++ < 200) {
-        const x = R() * W, y = R() * H;
-        if (Math.hypot((x / W - 0.5) * 1.3, y / H - 0.5) < 0.32) continue;
-        made++;
-        const size = S * (0.018 + Math.pow(R(), 2) * 0.05), rot = R() * TAU, tilt = 0.25 + R() * 0.7, spiral = R() < 0.7;
-        const warm = R() < 0.5;
-        g.save(); g.translate(x, y); g.rotate(rot); g.scale(1, tilt);
-        puff(0, 0, size * 1.3, warm ? '255,225,190' : '200,210,255', 0.08);
-        puff(0, 0, size * 0.35, '255,240,220', 0.5);
-        if (spiral) {
-          for (let arm = 0; arm < 2; arm++) for (let k = 0; k < 60; k++) {
-            const u = k / 60, th = arm * Math.PI + u * 3.6, rr = size * (0.15 + u * 0.95);
-            const px = Math.cos(th) * rr + gauss(R) * size * 0.05, py = Math.sin(th) * rr + gauss(R) * size * 0.05;
-            puff(px, py, size * (0.12 + 0.1 * (1 - u)), R() < 0.25 ? '255,200,220' : '185,205,255', 0.09 * (1 - u * 0.6));
-          }
-        } else puff(0, 0, size * 0.8, '255,230,200', 0.14);
-        g.restore();
+      for (let i = 0; i < 900; i++) {
+        const x = R() * W, core = Math.exp(-(((x / W - 0.3 + 1.5) % 1 - 0.5) ** 2) / 0.012);
+        const y = H / 2 + gauss(R) * deg * (4 + 4 * core), r = deg * (2 + R() * 6) * (1 + core * 0.8);
+        const c = R(), col = c < 0.25 + core * 0.35 ? '255,214,170' : c < 0.65 ? '170,185,255' : '205,175,240';
+        puff(x, y, r, col, (0.03 + 0.08 * core) * (0.4 + R()));
       }
       g.globalCompositeOperation = 'source-over';
-    }
-
-    // background stars, drawn sharp every frame (the painted sky is low resolution): many faint points and a
-    // few hundred that glow and twinkle
-    makeBgStars() {
-      const R = rand(4242), n = Math.round(clamp(this.w * this.h / 1400, 300, 1800)), pts = [], glows = [];
-      for (let i = 0; i < n; i++) pts.push(R(), R(), 0.5 + Math.pow(R(), 3) * 1.1, 0.12 + Math.pow(R(), 2) * 0.5);
-      const m = Math.round(n / 9);
-      for (let i = 0; i < m; i++) {
-        const c = R();
-        glows.push({ x: R(), y: R(), s: 6 + Math.pow(R(), 3) * 26, a: 0.25 + R() * 0.5, ph: R() * TAU, sp: 0.6 + R() * 1.8,
+      for (let i = 0; i < 700; i++) {
+        const x = R() * W, y = H / 2 + gauss(R) * deg * 1.2 + Math.sin(x / W * 12.6) * deg * 1.1;
+        puff(x, y, deg * (0.8 + R() * 2.4), '0,0,0', 0.12 + R() * 0.2);
+      }
+      // 3 · a few glowing nebulae away from the band
+      g.globalCompositeOperation = 'lighter';
+      for (let k = 0; k < 5; k++) {
+        const cx = R() * W, cy = H / 2 + (R() < 0.5 ? -1 : 1) * deg * (18 + R() * 30), col = ['255,150,170', '140,190,255', '255,190,140', '190,160,255', '150,230,220'][k];
+        for (let i = 0; i < 40; i++) puff(cx + gauss(R) * deg * 3, cy + gauss(R) * deg * 2, deg * (1 + R() * 3.5), col, 0.03 + R() * 0.04);
+      }
+      // 4 · distant galaxies: small tilted spirals and ellipticals
+      for (let k = 0; k < 9; k++) {
+        const x = R() * W, y = H / 2 + (R() - 0.5) * deg * 110, lat = (0.5 - y / H) * Math.PI, sx = 1 / Math.max(0.3, Math.cos(lat));
+        const size = deg * (0.8 + Math.pow(R(), 2) * 2.2), rot = R() * TAU, tilt = 0.25 + R() * 0.7, spiral = R() < 0.7, warm = R() < 0.5;
+        g.save(); g.translate(x, y); g.scale(sx, 1); g.rotate(rot); g.scale(1, tilt);
+        const p0 = (px, py, r, col, a) => { g.globalAlpha = Math.min(1, a); g.drawImage(sprite(col), px - r, py - r, r * 2, r * 2); };
+        p0(0, 0, size * 1.3, warm ? '255,225,190' : '200,210,255', 0.1);
+        p0(0, 0, size * 0.35, '255,240,220', 0.6);
+        if (spiral) for (let arm = 0; arm < 2; arm++) for (let q = 0; q < 70; q++) {
+          const u = q / 70, th = arm * Math.PI + u * 3.6, rr = size * (0.15 + u * 0.95);
+          p0(Math.cos(th) * rr + gauss(R) * size * 0.05, Math.sin(th) * rr + gauss(R) * size * 0.05, size * (0.12 + 0.1 * (1 - u)), R() < 0.25 ? '255,200,220' : '185,205,255', 0.1 * (1 - u * 0.6));
+        } else p0(0, 0, size * 0.8, '255,230,200', 0.16);
+        g.restore(); g.globalAlpha = 1;
+      }
+      g.globalCompositeOperation = 'source-over';
+      // 5 · dither, so the dark gradients never band
+      const D = g.getImageData(0, 0, W, H), q = D.data; let seed = 1234567;
+      for (let i = 0; i < q.length; i += 4) {
+        seed = (seed * 1664525 + 1013904223) >>> 0;
+        if (q[i] + q[i + 1] + q[i + 2] === 0) continue;
+        const n = ((seed >>> 24) / 255 - 0.5) * 2.2; q[i] += n; q[i + 1] += n; q[i + 2] += n;
+      }
+      g.putImageData(D, 0, 0);
+      // stars: real points on the sphere, crowding towards the band (in the map's own frame)
+      const pts = [], glows = [];
+      const dirAt = (lonF, latDeg) => { const lo = (lonF - 0.5) * TAU, la = latDeg * Math.PI / 180; return [Math.cos(la) * Math.cos(lo), Math.sin(la), Math.cos(la) * Math.sin(lo)]; };
+      for (let i = 0; i < 5200; i++) {
+        const inBand = R() < 0.45, lat = inBand ? gauss(R) * 7 : Math.asin(R() * 2 - 1) * 180 / Math.PI;
+        pts.push({ d: dirAt(R(), lat), s: 0.5 + Math.pow(R(), 4) * 1.3, a: 0.15 + Math.pow(R(), 2) * 0.6 });
+      }
+      for (let i = 0; i < 420; i++) {
+        const c = R(), lat = R() < 0.3 ? gauss(R) * 9 : Math.asin(R() * 2 - 1) * 180 / Math.PI;
+        glows.push({ d: dirAt(R(), lat), s: 5 + Math.pow(R(), 3) * 24, a: 0.25 + R() * 0.55, ph: R() * TAU, sp: 0.6 + R() * 1.8,
           col: c < 0.2 ? '255,214,170' : c < 0.45 ? '185,205,255' : '245,245,255', spike: R() < 0.06 });
       }
-      this.bgStars = { pts, glows };
+      // the band is tilted against the galaxy of notes, like the real Milky Way against the solar system
+      const a = 1.08, b = 0.35, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+      // M maps world → map frame: rotate about y by b, then about x by a
+      const M = [cb, 0, -sb, sa * sb, ca, sa * cb, ca * sb, -sa, ca * cb];
+      const toWorld = (d) => [M[0] * d[0] + M[3] * d[1] + M[6] * d[2], M[1] * d[0] + M[4] * d[1] + M[7] * d[2], M[2] * d[0] + M[5] * d[1] + M[8] * d[2]];
+      for (const p of pts) p.d = toWorld(p.d);
+      for (const p of glows) p.d = toWorld(p.d);
+      return (Galaxy._skyMap = { cv, M, pts, glows });
     }
-    drawBgStars(g, ox, oy) {
-      const B = this.bgStars; if (!B) return;
-      const W = this.w * 1.12, H = this.h * 1.12, P = B.pts;
-      g.fillStyle = 'rgba(235,238,255,1)';
-      for (let i = 0; i < P.length; i += 4) { g.globalAlpha = P[i + 3]; g.fillRect(ox + P[i] * W, oy + P[i + 1] * H, P[i + 2], P[i + 2]); }
+    // one WebGL canvas shared by every galaxy on the page (they draw one after another)
+    static skyGL() {
+      if (Galaxy._skyGL !== undefined) return Galaxy._skyGL;
+      Galaxy._skyGL = null;
+      try {
+        const c = document.createElement('canvas'), gl = c.getContext('webgl', { antialias: false, premultipliedAlpha: false });
+        if (!gl || gl.getParameter(gl.MAX_TEXTURE_SIZE) < 4096) return null;
+        const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+        const p = gl.createProgram();
+        gl.attachShader(p, sh(gl.VERTEX_SHADER, 'attribute vec2 a; varying vec2 v; void main(){ v = vec2(a.x, -a.y); gl_Position = vec4(a, 0.0, 1.0); }'));
+        gl.attachShader(p, sh(gl.FRAGMENT_SHADER, 'precision highp float; varying vec2 v; uniform sampler2D sky; uniform vec3 fwd, rgt, upv; uniform vec2 hv; uniform float foc, co; uniform mat3 M;' +
+          'void main(){ vec2 sp = v * hv - vec2(co, 0.0); vec3 d = normalize(M * (fwd * foc + rgt * sp.x - upv * sp.y));' +
+          ' float lon = atan(d.z, d.x) / 6.2831853 + 0.5, lat = asin(clamp(d.y, -1.0, 1.0)) / 3.14159265 + 0.5;' +
+          ' gl_FragColor = vec4(texture2D(sky, vec2(lon, 1.0 - lat)).rgb, 1.0); }'));
+        gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
+        gl.useProgram(p);
+        const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+        const loc = gl.getAttribLocation(p, 'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+        const u = (n) => gl.getUniformLocation(p, n);
+        Galaxy._skyGL = { c, gl, U: { fwd: u('fwd'), rgt: u('rgt'), upv: u('upv'), hv: u('hv'), foc: u('foc'), co: u('co'), M: u('M') }, tex: null };
+      } catch (e) { console.warn('sky: WebGL unavailable', e); Galaxy._skyGL = null; }
+      return Galaxy._skyGL;
+    }
+    drawSky(g) {
+      const B = this.B; if (!B) return;
+      // the map takes a moment to paint: do it while the browser is idle, and show plain stars until then
+      if (Galaxy._skyMap === undefined) {
+        if (!Galaxy._skyQ) { Galaxy._skyQ = true; (window.requestIdleCallback || ((fn) => setTimeout(fn, 60)))(() => Galaxy.skyMap(), { timeout: 600 }); }
+        return;
+      }
+      const S = Galaxy._skyMap, GL = Galaxy.skyGL();
+      if (GL) {
+        const gl = GL.gl, q = Math.min(this.dpr, 1.5), ow = Math.max(2, Math.round(this.w * q)), oh = Math.max(2, Math.round(this.h * q));
+        if (!GL.tex) {
+          GL.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, GL.tex);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+          gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, S.cv);
+        }
+        if (GL.c.width !== ow || GL.c.height !== oh) { GL.c.width = ow; GL.c.height = oh; }
+        gl.viewport(0, 0, ow, oh);
+        gl.uniform3f(GL.U.fwd, B.fx, B.fy, B.fz); gl.uniform3f(GL.U.rgt, B.rx, 0, B.rz); gl.uniform3f(GL.U.upv, B.ux, B.uy, B.uz);
+        gl.uniform2f(GL.U.hv, this.w / 2, this.h / 2); gl.uniform1f(GL.U.co, this.ox || 0); gl.uniform1f(GL.U.foc, this.f);
+        const m = S.M; gl.uniformMatrix3fv(GL.U.M, false, new Float32Array([m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]])); // GL wants columns; S.M is rows
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        g.drawImage(GL.c, 0, 0, this.w, this.h);
+      }
+      // stars
+      const f = this.f, cx = this.w / 2 + (this.ox || 0), cy = this.h / 2;
+      g.fillStyle = 'rgb(235,238,255)';
+      for (const st of S.pts) {
+        const d = st.d, zc = d[0] * B.fx + d[1] * B.fy + d[2] * B.fz; if (zc < 0.05) continue;
+        const x = cx + (d[0] * B.rx + d[2] * B.rz) * f / zc, y = cy - (d[0] * B.ux + d[1] * B.uy + d[2] * B.uz) * f / zc;
+        if (x < -2 || y < -2 || x > this.w + 2 || y > this.h + 2) continue;
+        g.globalAlpha = st.a; g.fillRect(x - st.s / 2, y - st.s / 2, st.s, st.s);
+      }
       g.globalCompositeOperation = 'lighter';
       const halo = this.haloSprite(), spr = this.starSprite();
-      for (const s of B.glows) {
-        const x = ox + s.x * W, y = oy + s.y * H;
+      for (const s of S.glows) {
+        const d = s.d, zc = d[0] * B.fx + d[1] * B.fy + d[2] * B.fz; if (zc < 0.05) continue;
+        const x = cx + (d[0] * B.rx + d[2] * B.rz) * f / zc, y = cy - (d[0] * B.ux + d[1] * B.uy + d[2] * B.uz) * f / zc;
         if (x < -40 || y < -40 || x > this.w + 40 || y > this.h + 40) continue;
         const tw = 0.7 + 0.3 * Math.sin(this.t * s.sp + s.ph);
         g.globalAlpha = s.a * tw * 0.7; g.drawImage(halo, x - s.s, y - s.s, s.s * 2, s.s * 2);
         g.globalAlpha = s.a * tw; const c = s.s * 0.45; g.drawImage(spr, x - c, y - c, c * 2, c * 2);
         if (s.spike) {
-          const L = s.s * 1.1; g.globalAlpha = s.a * tw * 0.45; g.strokeStyle = `rgb(${s.col})`; g.lineWidth = 0.6;
+          const L = s.s * 1.1; g.globalAlpha = s.a * tw * 0.45; g.strokeStyle = 'rgb(' + s.col + ')'; g.lineWidth = 0.6;
           g.beginPath(); g.moveTo(x - L, y); g.lineTo(x + L, y); g.moveTo(x, y - L); g.lineTo(x, y + L); g.stroke();
         }
       }
@@ -243,19 +278,10 @@
       for (const l of kids.values()) l.sort((a, b) => a.created - b.created || (a.id < b.id ? -1 : 1));
       const now = Date.now();
       const build = (n, depth) => {
-        let ol = ((n.dg && n.dg.outline) || []).slice();
-        if (ol.length) {
-          let minD = 9; for (const o of ol) if (o.d < minD) minD = o.d;
-          if (ol[0].d === minD && ol.filter((o) => o.d === minD).length === 1) ol = ol.slice(1);
-        }
-        let pd = 9; for (const o of ol) if (o.d < pd) pd = o.d;
+        // headings no longer make planets: a note's planets are its sub-notes (built below as children)
         const planets = [];
-        for (const o of ol) {
-          if (o.d === pd) planets.push({ name: o.h, moons: [] });
-          else if (o.d === pd + 1 && planets.length) planets[planets.length - 1].moons.push(o.h);
-        }
-        const scale = Math.pow(0.72, depth), hs = hash(n.id);
-        const r = (9 + Math.min(20, Math.sqrt(n.tok || 1) / 2)) * scale;
+        const scale = depth ? 0.5 * Math.pow(0.8, depth - 1) : 1, hs = hash(n.id);
+        const r = (5 + Math.min(11, Math.sqrt(n.tok || 1) / 3)) * scale; // small next to the black hole, for a sense of scale
         const sys = { kind: 'star', note: n, r, hue: 0, col: colorOf(n), depth, scale, planets: [], children: [],
           bright: 0.45 + 0.55 * clamp(Math.sqrt(n.tok || 1) / 30, 0, 1),
           phase: ((hs % 1000) / 1000) * TAU, inc: (((hs >>> 10) % 1000) / 1000 - 0.5) * 0.7,
@@ -341,7 +367,7 @@
       const N = roots.length;
       let cell = 0; for (const s of roots) cell += 2 * s.ext + 30; cell /= Math.max(1, N);
       const Rc = Math.max(300, cell * Math.cbrt(N) * 0.95);
-      this.holeR = Rc * 0.1;
+      this.holeR = Rc * 0.15;
       const groups = new Map();
       for (const s of roots) { const t = s.tag || 'Other'; if (!groups.has(t)) groups.set(t, []); groups.get(t).push(s); }
       let list = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
@@ -362,7 +388,7 @@
         const R = rand(hash(name)), cy = K > 2 ? gauss(R) * Rc * 0.12 : 0;
         for (const s of members) {
           const Q = rand(hash(s.note.id));
-          const rin = this.holeR * 4.2 + s.ext, rout = Math.max(rin + Rc * 0.2, Rc * 1.05);
+          const rin = this.holeR * 3.4 + s.ext, rout = Math.max(rin + Rc * 0.2, Rc * 1.05);
           const r = Math.sqrt(rin * rin + Q() * (rout * rout - rin * rin));
           const th = mid + (Q() - 0.5) * span * 0.92 + gauss(Q) * 0.05;
           s.lx = Math.cos(th) * r; s.lz = Math.sin(th) * r; s.y0 = cy + gauss(Q) * Rc * 0.17;
@@ -502,6 +528,8 @@
     }
     setHighlight(ids) { this.highlight = ids ? new Set(ids) : null; }
     setSelected(id) { this.selected = id; }
+    // keep the view centred in the part of the window not covered by panels (left px, right px)
+    setInsets(left, right) { this.oxT = ((left || 0) - (right || 0)) / 2; }
 
     // ---------- physics ----------
     place() {
@@ -548,7 +576,7 @@
       const zc = dx * B.fx + dy * B.fy + dz * B.fz;
       if (zc < 2) return false;
       const s = this.f / zc, p = this._p || (this._p = {});
-      p.x = this.w / 2 + (dx * B.rx + dz * B.rz) * s;
+      p.x = this.w / 2 + this.ox + (dx * B.rx + dz * B.rz) * s;
       p.y = this.h / 2 - (dx * B.ux + dy * B.uy + dz * B.uz) * s;
       p.s = s; p.z = zc;
       return true;
@@ -578,6 +606,7 @@
       c.yaw += (T.yaw - c.yaw) * k; c.pitch += (T.pitch - c.pitch) * k;
       c.tx += (T.tx - c.tx) * k; c.ty += (T.ty - c.ty) * k; c.tz += (T.tz - c.tz) * k;
       c.dist *= Math.pow(T.dist / c.dist, k);
+      this.ox += (this.oxT - this.ox) * k;
       this.basis();
       this.draw(now / 1000);
       requestAnimationFrame(this.loop);
@@ -625,11 +654,7 @@
       g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
       g.fillStyle = '#000'; g.fillRect(0, 0, this.w, this.h);
-      // smoke, with a little parallax as the camera swings round
-      const bw = this.w * 1.12, bh = this.h * 1.12;
-      const bx = -this.w * 0.06 + Math.sin(this.cam.yaw) * this.w * 0.05, by = -this.h * 0.06 + Math.sin(this.cam.pitch) * this.h * 0.03;
-      g.drawImage(this.backdrop, bx, by, bw, bh);
-      this.drawBgStars(g, bx * 1.25, by * 1.25); // nearer than the painted sky, so it slides a little more
+      this.drawSky(g); // the far sky turns with the camera
       if (!this.root) return;
 
       const hole = this.proj(0, 0, 0) ? { kind: 'hole', sx: p.x, sy: p.y, ss: p.s, sz: p.z } : null;
@@ -681,13 +706,14 @@
       // far away a planet's orbit shrinks to nothing and it hides inside its star's glow: on screen,
       // keep every planet at least a few pixels out from its star (in its own direction), so it stays visible
       for (const b of this.bodies) {
-        if (b.kind !== 'planet' || !b.vis || !b.parent.ss) continue;
-        const P = b.parent, core = clamp(P.r * P.ss * 0.15, 1.2, 3.8), min = core * 2.2 + 4;
+        const P = b.kind === 'planet' ? b.parent : b.kind === 'star' && b.up && !b.free ? b.up : null;
+        if (!P || !b.vis || !P.ss) continue;
+        const core = clamp(P.r * P.ss * 0.15, 1.2, 3.8), min = core * 2.2 + 4;
         let dx = b.sx - P.sx, dy = b.sy - P.sy, d = Math.hypot(dx, dy);
         if (d >= min) continue;
         if (d < 0.3) { const a = b.phase + (this.G || 0); dx = Math.cos(a); dy = Math.sin(a) * 0.5; d = Math.hypot(dx, dy); }
         const nx = P.sx + dx / d * min, ny = P.sy + dy / d * min;
-        for (const m of b.moons) { m.sx += nx - b.sx; m.sy += ny - b.sy; } // moons travel with it
+        for (const m of b.moons || []) { m.sx += nx - b.sx; m.sy += ny - b.sy; } // moons travel with it
         b.sx = nx; b.sy = ny;
       }
 
@@ -765,14 +791,16 @@
         if (b.kind === 'star') {
           const ign = b.fm < 1 ? smooth(IGNITE, 1, b.fm) : 1, flash = b.fm < 1 ? Math.max(0, 1 - Math.abs(b.fm - IGNITE - 0.04) * 14) : 0;
           const tw = 0.9 + 0.1 * Math.sin(time * (1.3 + (b.phase % 1.7)) + b.phase * 7); // a slow, gentle twinkle
-          const br = Math.max(0.75, b.bright * (r > 8 ? 1 : dens)) * a * (0.35 + 0.65 * ign) * (1 + 1.6 * flash) * tw, core = clamp(r * 0.16, 1.3, 4.2), glow = core * 10;
+          const small = b.depth > 0; // a planet: a sub-note, drawn as a smaller star with a softer glow
+          const br = Math.max(small ? 0.7 : 0.75, b.bright * (r > 8 ? 1 : dens)) * a * (0.35 + 0.65 * ign) * (1 + 1.6 * flash) * tw;
+          const core = small ? clamp(r * 0.16, 1.0, 2.6) : clamp(r * 0.16, 1.3, 4.2), glow = core * (small ? 5 : 10);
           g.globalCompositeOperation = 'lighter';
-          // every star glows: a wide soft halo that never shrinks below a readable size
-          const hs = Math.max(26, core * 22) * (0.92 + 0.08 * tw); g.globalAlpha = Math.min(1, br * 0.55);
+          // every star glows: a wide soft halo that never shrinks below a readable size (planets: a faint, tight one)
+          const hs = (small ? Math.max(9, core * 8) : Math.max(18, core * 18)) * (0.92 + 0.08 * tw); g.globalAlpha = Math.min(1, br * (small ? 0.22 : 0.55));
           g.drawImage(halo, b.sx - hs / 2, b.sy - hs / 2, hs, hs);
-          g.globalAlpha = Math.min(1, br);
+          g.globalAlpha = Math.min(1, br * (small ? 0.6 : 1));
           g.drawImage(spr, b.sx - glow / 2, b.sy - glow / 2, glow, glow);
-          if (r > 14 || (b.pinned && r > 4)) { // a few bright ones sparkle
+          if (!small && (r > 14 || (b.pinned && r > 4))) { // a few bright ones sparkle
             const L = core * 6; g.globalAlpha = br * 0.5; g.strokeStyle = '#fff'; g.lineWidth = 0.7;
             g.beginPath(); g.moveTo(b.sx - L, b.sy); g.lineTo(b.sx + L, b.sy); g.moveTo(b.sx, b.sy - L); g.lineTo(b.sx, b.sy + L); g.stroke();
           }
@@ -983,7 +1011,9 @@
         gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `precision highp float; varying vec2 v;
           uniform sampler2D src, r0, r1, r2;
           uniform float rs, es2, f0, px, gr, Rl, foc, k2, tm, ext, pxb;
-          uniform vec3 cam, rgt, upv, fwd, wr; uniform vec2 off;
+          uniform vec3 cam, rgt, upv, fwd, wr; uniform vec2 off; uniform vec4 sub; uniform float vs;
+          // vs = 1: the source is a full-resolution copy of just the on-screen part of the patch (rect sub)
+          vec2 tc(vec2 p) { return vs > 0.5 ? (p - sub.xy) / (sub.zw - sub.xy) : p * 0.5 + 0.5; }
           vec4 ring(sampler2D s, vec2 p, float a) { float c = cos(a), sn = sin(a); vec2 q = vec2(c * p.x + sn * p.y, -sn * p.x + c * p.y); return texture2D(s, (q + ext) / (2.0 * ext)); }
           vec3 glow(float pr) { // the smooth hot glow under the disc texture (emissive)
             float s = (pr - 1.0) / 2.6;
@@ -998,7 +1028,10 @@
             // background: weak-field lens of the scene behind (fades to nothing at the patch edge)
             float w = r < f0 ? 1.0 : 1.0 - smoothstep(f0, 1.0, r);
             float sc = (r - es2 / max(r, 1e-4) * w) / max(r, 1e-4);
-            vec3 bg = texture2D(src, clamp(v * sc * 0.5 + 0.5, 0.0, 1.0)).rgb;
+            // the source is a copy of the screen: where the bent ray would land off screen there is nothing to
+            // copy, so fall back to the unbent sky at this pixel instead of pulling in black
+            vec2 lq = v * sc, lo = max(max(sub.xy - lq, lq - sub.zw), 0.0);
+            vec3 bg = mix(texture2D(src, clamp(tc(lq), 0.0, 1.0)).rgb, texture2D(src, clamp(tc(v), 0.0, 1.0)).rgb, smoothstep(0.0, 0.035, max(lo.x, lo.y)));
             if (gr < 0.5) {
               float cover = clamp((r - rs) / px + 0.5, 0.0, 1.0), d = (r - rs) / (rs * 0.06 + 0.8 * px);
               gl_FragColor = vec4(bg * cover * (1.0 + 0.5 * exp(-d * d)) * al, al); return;
@@ -1061,7 +1094,7 @@
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
         const u = (n) => gl.getUniformLocation(p, n);
-        const U = {}; for (const n of ['rs', 'es2', 'f0', 'px', 'pxb', 'gr', 'Rl', 'foc', 'k2', 'tm', 'ext', 'cam', 'rgt', 'upv', 'fwd', 'wr', 'off', 'sub']) U[n] = u(n);
+        const U = {}; for (const n of ['vs', 'rs', 'es2', 'f0', 'px', 'pxb', 'gr', 'Rl', 'foc', 'k2', 'tm', 'ext', 'cam', 'rgt', 'upv', 'fwd', 'wr', 'off', 'sub']) U[n] = u(n);
         gl.uniform1i(u('src'), 0); gl.uniform1i(u('r0'), 1); gl.uniform1i(u('r1'), 2); gl.uniform1i(u('r2'), 3);
         this._gll = { c, gl, U, tex, ringTex: null };
       } catch (e) { console.warn('lens: WebGL unavailable, using CPU', e); this._gll = null; }
@@ -1095,8 +1128,11 @@
         }
         const Lz = this._lens, sg = Lz.sg;
         sg.setTransform(1, 0, 0, 1, 0, 0); sg.globalCompositeOperation = 'source-over'; sg.globalAlpha = 1;
-        sg.fillStyle = '#000'; sg.fillRect(0, 0, N, N);
-        sg.drawImage(this.c, (x - Rl) * dpr, (y - Rl) * dpr, Rl * 2 * dpr, Rl * 2 * dpr, 0, 0, N, N);
+        const fullSrc = !!GL && rt; // GPU ray tracer: lens a sharp copy of just what's on screen
+        if (!fullSrc) {
+          sg.fillStyle = '#000'; sg.fillRect(0, 0, N, N);
+          sg.drawImage(this.c, (x - Rl) * dpr, (y - Rl) * dpr, Rl * 2 * dpr, Rl * 2 * dpr, 0, 0, N, N);
+        }
         if (!rt && edge > 0.01) {
           sg.setTransform(ux * k, uy * k, vx * k, vy * k, N / 2, N / 2);
           sg.globalCompositeOperation = 'lighter';
@@ -1116,7 +1152,13 @@
           gl.uniform4f(GL.U.sub, (vx0 - x) / Rl, (vy0 - y) / Rl, (vx1 - x) / Rl, (vy1 - y) / Rl);
           gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
           gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, GL.tex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, Lz.src);
+          if (fullSrc) {
+            const sw = Math.max(1, Math.round((vx1 - vx0) * dpr)), sh = Math.max(1, Math.round((vy1 - vy0) * dpr));
+            const sc = this._lsrc || (this._lsrc = document.createElement('canvas')); if (sc.width !== sw || sc.height !== sh) { sc.width = sw; sc.height = sh; }
+            const sx = sc.getContext('2d'); sx.globalCompositeOperation = 'copy'; sx.drawImage(this.c, vx0 * dpr, vy0 * dpr, sw, sh, 0, 0, sw, sh);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sc);
+          } else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, Lz.src);
+          gl.uniform1f(GL.U.vs, fullSrc ? 1 : 0);
           const U = GL.U; gl.uniform1f(U.rs, 1 / 6); gl.uniform1f(U.es2, (eR / Rl) ** 2); gl.uniform1f(U.f0, 0.45); gl.uniform1f(U.px, (vx1 - vx0) / Rl / ow);
           gl.uniform1f(U.gr, rt ? 1 : 0);
           if (rt) {
@@ -1134,7 +1176,7 @@
             const rsW = this.holeR / 2.598; // shadow radius = 3√3/2 Schwarzschild radii
             gl.uniform3f(U.cam, B.px / rsW, B.py / rsW, B.pz / rsW);
             gl.uniform3f(U.rgt, B.rx, 0, B.rz); gl.uniform3f(U.upv, B.ux, B.uy, B.uz); gl.uniform3f(U.fwd, B.fx, B.fy, B.fz);
-            gl.uniform2f(U.off, x - this.w / 2, y - this.h / 2); gl.uniform1f(U.Rl, Rl); gl.uniform1f(U.foc, this.f);
+            gl.uniform2f(U.off, x - this.w / 2 - this.ox, y - this.h / 2); gl.uniform1f(U.Rl, Rl); gl.uniform1f(U.foc, this.f);
             gl.uniform1f(U.k2, 1 / 2.598); gl.uniform1f(U.pxb, (2.598 / R) * ((vx1 - vx0) / ow) * 1.2); gl.uniform1f(U.tm, this.t); gl.uniform1f(U.ext, D.ext);
             gl.uniform3f(U.wr, D.rings[0].w, D.rings[1].w, D.rings[2].w);
           }
@@ -1430,7 +1472,7 @@
         if (!d || d.moved || e.button !== 0) return;
         const b = this.pick(e.offsetX, e.offsetY);
         if (!b) return;
-        if (b.kind === 'sun') { this.fit(); this.selected = null; return; }
+        if (b.kind === 'sun') { this.fit(); this.selected = null; this.opts.onSun && this.opts.onSun(); return; }
         const star = this.starOf(b);
         if (this.selected === star.note.id && b.kind === 'star') { this.opts.onOpen && this.opts.onOpen(star.note.id); return; }
         this.focus(star.note.id);

@@ -124,7 +124,34 @@ const D = require('./lib/digest');
     // password change keeps data
     await v.changePin(PW, '7730192846');
     v.lock(); assert.throws(() => v.all(), /locked/);
-    const v2 = new Vault(v.dir); await v2.unlock('7730192846'); assert.equal(v2.all().length, 3);
+    const v2 = new Vault(v.dir); await v2.unlock('7730192846'); assert.equal(v2.all().length, 4); // 2 notes + guide + core
+    // the core note: the black hole. One per vault, titled with the topic, never a child, can't be deleted
+    const core = v2.meta(v2.index.core);
+    assert(core && core.core && core.title === 'Quantum Biology' && !core.parent, 'core note missing');
+    assert.throws(() => v2.remove(core.id), /core/i);
+    const kid = v2.create({ title: 'Child of core', body: 'x', parent: core.id });
+    assert.equal(v2.meta(kid.id).parent, null, 'a note can\'t orbit the core note: it orbits the black hole');
+    v2.setTopic('Quantum Life'); assert.equal(v2.meta(core.id).title, 'Quantum Life');
+    v2.update(core.id, { title: 'Quantum Biology' }); assert.equal(v2.index.topic, 'Quantum Biology');
+    assert(/core/.test(B.overview(v2)), 'overview must show the core');
+    // planets: a note with a parent is a planet of it
+    const pl = v2.create({ title: 'Planet note', body: 'p', parent: kid.id });
+    assert.equal(v2.meta(pl.id).parent, kid.id);
+    // images: encrypted on disk, readable back, found in a note, refused when not an image
+    const png = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c6360f8cf0000000301010018dd8db00000000049454e44ae426082', 'hex');
+    const aid = v2.putAtt(png, 'image/png', 'dot');
+    const raw = fs.readFileSync(path.join(v2.dir, 'att', aid + '.enc'));
+    assert(!raw.includes(png.subarray(0, 8)), 'image stored in the clear');
+    assert(v2.getAtt(aid).data.equals(png));
+    v2.update(pl.id, { body: 'see ![dot](att:' + aid + ')' });
+    assert.deepEqual(v2.attsIn(pl.id).map((x) => x.id), [aid]);
+    assert(/images: 1/.test(B.digestText ? B.digestText(v2, v2.meta(pl.id)) : B.read(v2, pl.id, 'digest')), 'digest must mention images');
+    assert.throws(() => v2.putAtt(Buffer.from('hi'), 'text/html', 'x'), /Only/);
+    assert.throws(() => v2.getAtt('nope'), /No such image/);
+    // deleting a vault needs its PIN and removes the folder
+    const tmpV = await Vault.create(root, { label: 'Temp', pin: PW });
+    const tv = new Vault(tmpV.dir); await assert.rejects(tv.checkPin('58203918'), /Wrong PIN/); await tv.checkPin(PW);
+    tv.destroy(); assert(!fs.existsSync(tmpV.dir), 'vault folder not removed');
     // multi-vault
     await Vault.create(root, { label: 'Personal', pin: PW });
     assert.equal(Vault.list(root).length, 2);
