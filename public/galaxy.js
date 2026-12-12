@@ -157,7 +157,22 @@
         return sys;
       };
       const roots = (kids.get('') || []).map((n) => build(n, 0));
-      const ext = this.layout(roots, notes);
+      // A note whose family is a big share of the vault (a hub that everything is filed under) would
+      // otherwise be one clump wherever it sits. Its sub-notes are freed instead: each becomes a star
+      // of the galaxy in its own right, spread round the black hole with the rest (same tag slice as
+      // the hub unless it has its own tag). Small families still orbit their parent.
+      const size = (s) => 1 + s.children.reduce((a, c) => a + size(c), 0);
+      const big = Math.max(8, notes.length * 0.2), units = [];
+      const free = (s, tag) => {
+        s.tag = (s.note.tags && s.note.tags[0]) || tag;
+        units.push(s);
+        if (s.children.length >= 3 && size(s) > big) {
+          for (const c of s.children) { c.free = true; free(c, s.tag); }
+          s.ext = s.own + 18 * s.scale;
+        }
+      };
+      for (const r of roots) free(r, null);
+      const ext = this.layout(units, notes);
       const sameShape = this.root && this.root.roots.length === roots.length && Math.abs(this.root.ext - ext) < 1;
       this.root = { topic, roots, ext };
       if (!sameShape) { this.makeComets(ext, roots.length); this.makeDust(ext, roots.length); }
@@ -177,7 +192,7 @@
       const seen = new Set(), edges = [];
       const addE = (A, B) => { if (!A || !B || A === B) return; const k = A.note.id < B.note.id ? A.note.id + B.note.id : B.note.id + A.note.id; if (!seen.has(k)) { seen.add(k); edges.push([A, B]); } };
       // a link from a note to its own child is already shown by the child orbiting it: no straight spoke
-      for (const [A, B] of this.links) if (A && B && A.up !== B && B.up !== A) addE(A, B);
+      for (const [A, B] of this.links) if (A && B && A.up !== B && B.up !== A) addE(A, B); // (freed sub-notes too: a hub's spokes read as a chart, not a sky)
       for (const cl of this.clusters) {
         const m = cl.members, cand = m.length > 700 ? m.filter((_, i) => i % Math.ceil(m.length / 700) === 0) : m;
         for (const a of m) {
@@ -203,7 +218,7 @@
       const Rc = Math.max(300, cell * Math.cbrt(N) * 0.95);
       this.holeR = Rc * 0.1;
       const groups = new Map();
-      for (const s of roots) { const t = (s.note.tags && s.note.tags[0]) || 'Other'; if (!groups.has(t)) groups.set(t, []); groups.get(t).push(s); }
+      for (const s of roots) { const t = s.tag || 'Other'; if (!groups.has(t)) groups.set(t, []); groups.get(t).push(s); }
       let list = [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
       if (list.length > MAX_CLUSTERS) {
         const top = list.filter((x) => x[0] !== 'Other').slice(0, MAX_CLUSTERS - 1);
@@ -211,7 +226,7 @@
       }
       const K = list.length, maxN = Math.max(1, ...list.map((x) => x[1].length));
       // count every note in the cluster, children included
-      const total = (s) => 1 + s.children.reduce((a, c) => a + total(c), 0);
+      const total = (s) => 1 + s.children.reduce((a, c) => a + (c.free ? 0 : total(c)), 0);
       // Every cluster gets a slice of sky around the black hole sized by how many notes it holds, so
       // the galaxy always wraps all the way round the hole (one big tag can't pile up on one side).
       // Notes spread through their slice from just outside the disc to the rim, evenly by area.
@@ -372,7 +387,7 @@
         out.x = cx + ca * R; out.y = cy + sa * R * Math.sin(inc); out.z = cz + sa * R * Math.cos(inc);
       };
       const sys = (s, P) => {
-        if (P) { s.pinc = P.inc * 0.6 + (s.tilt || 0); local(P.x, P.y, P.z, s.orbit, s.phase + s.w * t, s.pinc, s); s.cx = P.x; s.cy = P.y; s.cz = P.z; }
+        if (P && !s.free) { s.pinc = P.inc * 0.6 + (s.tilt || 0); local(P.x, P.y, P.z, s.orbit, s.phase + s.w * t, s.pinc, s); s.cx = P.x; s.cy = P.y; s.cz = P.z; }
         else { const a = s.phase + this.G; s.x = Math.cos(a) * s.orbit; s.z = Math.sin(a) * s.orbit; s.y = s.y0; }
         for (const p of s.planets) {
           p.inc = s.inc + p.tilt;
@@ -519,6 +534,15 @@
       g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
       this.drawDust(g, Math.max(0.35, near));
 
+      // The black hole goes in now, so its lens bends only empty space (smoke, dust, comets). Threads,
+      // orbits and stars are drawn afterwards, straight; whatever lies behind the hole is simply hidden
+      // by its shadow instead of being warped round it.
+      if (hole) this.drawHole(g, hole, time);
+      const shR = hole ? this.holeR * hole.ss : 0;
+      const behind = (b) => hole && b.sz > hole.sz && (b.sx - hole.sx) ** 2 + (b.sy - hole.sy) ** 2 < shR * shR;
+      g.save();
+      if (shR > 1) { g.beginPath(); g.rect(0, 0, this.w, this.h); g.arc(hole.sx, hole.sy, shR, 0, TAU); g.clip('evenodd'); }
+
       const hl = this.highlight, sel = this.selected, hov = this.hover;
       const dimOf = (b) => (hl && !hl.has(this.starOf(b).note.id) ? 0.12 : 1);
 
@@ -570,7 +594,7 @@
         if (b.kind === 'planet' && b.vis && dimOf(b) === 1 && (b.parent.planets.length <= 5 || b.parent === sStar || b.parent === hStar)) f = smooth(22, 60, b.orbit * b.ss);
         // a child's orbit is drawn only in small families (or for the selected note); in big ones the
         // overlapping circles would read as a target, which is exactly the over-tidy look to avoid
-        else if (b.kind === 'star' && b.depth > 0 && b.ss > 0 && dimOf(b) === 1 && (b.up.children.length <= 4 || b.note.id === sel)) f = smooth(26, 70, b.orbit * b.ss);
+        else if (b.kind === 'star' && b.depth > 0 && !b.free && b.ss > 0 && dimOf(b) === 1 && (b.up.children.length <= 4 || b.note.id === sel)) f = smooth(26, 70, b.orbit * b.ss);
         if (f > 0.05) { buckets[Math.min(3, f * 4 | 0)].push(b); rings++; }
       }
       buckets.forEach((L, i) => {
@@ -579,6 +603,7 @@
         for (const b of L) b.kind === 'planet' ? ringPath(b.parent.x, b.parent.y, b.parent.z, b.orbit, b.inc) : ringPath(b.cx, b.cy, b.cz, b.orbit, b.pinc || 0);
         g.strokeStyle = `rgba(255,255,255,${0.08 * (i + 1) / 4})`; g.lineWidth = 0.8; g.stroke();
       });
+      g.restore(); // threads and orbits never cross the shadow
 
       // bodies and the black hole, far → near, so the hole's shadow hides what is behind it
       const order = [];
@@ -586,13 +611,11 @@
       for (const b of this.bodies) {
         b.fm = this.formed(b, nowMs);
         if (b.kind !== 'star' && (b.fm <= 0 || (b.kind === 'moon' && b.parent.fm < 1))) continue; // not formed yet
-        if (b.vis && (b.kind === 'star' || b.r * b.ss >= 0.5 || b.fm < 1)) order.push(b);
+        if (b.vis && (b.kind === 'star' || b.r * b.ss >= 0.5 || b.fm < 1) && !behind(b)) order.push(b);
       }
-      if (hole) order.push(hole);
       order.sort((a, b) => b.sz - a.sz);
       const spr = this.starSprite(), dens = clamp(Math.sqrt(900 / (this.stars.length + 1)), 0.8, 1);
       for (const b of order) {
-        if (b.kind === 'hole') { this.drawHole(g, b, time); continue; }
         let r = b.r * b.ss; const a = dimOf(b);
         if (b.fm < 1) {
           this.drawForming(g, b, r, a, time);

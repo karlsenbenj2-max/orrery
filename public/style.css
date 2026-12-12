@@ -187,13 +187,6 @@ pre.claude { white-space: pre-wrap; font: 12px/1.5 var(--mono); background: rgba
 
 /* PIN */
 .pin-input { letter-spacing: 6px; text-align: center; font-size: 18px; }
-#unlockPw { position: absolute; opacity: 0; pointer-events: none; width: 1px; height: 1px; }
-.pin-dots { display: flex; justify-content: center; gap: 12px; padding: 10px 0 4px; cursor: text; }
-.pin-dots i { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid rgba(255,226,186,0.5); transition: background .12s, box-shadow .12s, transform .12s; }
-.pin-dots i.on { background: radial-gradient(circle at 35% 35%, #fff6dc, #ffc36b); border-color: transparent; box-shadow: 0 0 10px #ffb35c; transform: scale(1.1); }
-.keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.keypad button { font-size: 18px; padding: 10px 0; border-radius: 12px; background: rgba(255,255,255,0.04); }
-.keypad button:hover { background: rgba(238,181,106,0.2); }
 
 /* ============ desktop window chrome (only inside the Orrery window) ============ */
 #titlebar { display: none; }

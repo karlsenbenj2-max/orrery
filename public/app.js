@@ -64,7 +64,7 @@
     if (v.unlocked && S.token) { S.vault = v.id; sessionStorage.setItem('orrery.v', v.id); return enterApp(); }
     pickedVault = v;
     $('#vaultList').hidden = true; $('#newVaultBtn').hidden = true; $('#unlockForm').hidden = false;
-    $('#unlockLabel').textContent = v.label; $('#unlockErr').textContent = ''; $('#unlockPw').value = ''; drawDots(); $('#unlockPw').focus();
+    $('#unlockLabel').textContent = v.label; $('#unlockErr').textContent = ''; $('#unlockPw').value = ''; $('#unlockPw').focus();
   }
   $('#unlockBack').onclick = showLock; $('#createBack').onclick = showLock;
   $('#unlockForm').onsubmit = async (e) => {
@@ -72,11 +72,11 @@
     const btn = $('#unlockBtn'); btn.disabled = true; btn.textContent = 'Unlocking…';
     try {
       const r = await api('POST', '/api/unlock', { vault: pickedVault.id, pin: $('#unlockPw').value });
-      $('#unlockPw').value = ''; drawDots();
+      $('#unlockPw').value = '';
       S.token = r.token; S.vault = pickedVault.id;
       sessionStorage.setItem('orrery.t', r.token); sessionStorage.setItem('orrery.v', S.vault);
       await enterApp();
-    } catch (err) { $('#unlockErr').textContent = err.message; $('#unlockPw').value = ''; drawDots(); $('#unlockDots').animate([{ transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(0)' }], 260); }
+    } catch (err) { $('#unlockErr').textContent = err.message; $('#unlockPw').value = ''; $('#unlockPw').animate([{ transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(0)' }], 260); }
     finally { btn.disabled = false; btn.textContent = 'Unlock'; $('#unlockPw').focus(); }
   };
   $('#newVaultBtn').onclick = () => { $('#vaultList').hidden = true; $('#newVaultBtn').hidden = true; $('#createForm').hidden = false; $('#createErr').textContent = ''; $('#cLabel').focus(); };
@@ -88,21 +88,8 @@
     if (new Set(p).size <= 2 || seq.includes(p) || /(\d\d)\1\1/.test(p)) s = 1;
     return s;
   };
-  // digits only, on-screen keypads, and dots for the unlock PIN
-  for (const inp of document.querySelectorAll('.pin-input')) inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 12); if (inp.id === 'unlockPw') drawDots(); });
-  $('#unlockDots').onclick = () => $('#unlockPw').focus();
-  function drawDots() { const n = $('#unlockPw').value.length; $('#unlockDots').replaceChildren(...Array.from({ length: Math.max(6, n) }, (_, i) => h('i', { class: i < n ? 'on' : '' }))); }
-  for (const pad of document.querySelectorAll('.keypad')) {
-    const inp = document.getElementById(pad.dataset.for);
-    for (const k of ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', '↵']) {
-      pad.append(h('button', { type: 'button', text: k, onclick: () => {
-        if (k === '⌫') inp.value = inp.value.slice(0, -1);
-        else if (k === '↵') return inp.form.requestSubmit();
-        else if (inp.value.length < 12) inp.value += k;
-        inp.dispatchEvent(new Event('input')); inp.focus();
-      } }));
-    }
-  }
+  // PIN boxes take digits only
+  for (const inp of document.querySelectorAll('.pin-input')) inp.addEventListener('input', () => { inp.value = inp.value.replace(/\D/g, '').slice(0, 12); });
   $('#cPw').oninput = () => { const s = strength($('#cPw').value), m = $('#cMeter'); m.style.width = s * 20 + '%'; m.style.background = ['#ff6b8a', '#ff6b8a', '#ffb36b', '#ffd36b', '#9be27a', '#6bffb8'][s]; };
   $('#createForm').onsubmit = async (e) => {
     e.preventDefault();
