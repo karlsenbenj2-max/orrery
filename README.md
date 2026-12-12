@@ -80,7 +80,7 @@ There is **no PIN recovery**. Vaults only open on this PC under this Windows acc
 
 ## Galaxy
 
-- **Sun:** the vault topic, a ray-traced black hole that bends the light of everything behind it. Notes keep a respectful distance from it.
+- **Sun:** the vault topic, a ray-traced black hole that bends the light of everything behind it. Notes spread all the way around it, each tag taking a share of the sky sized by how many notes it has.
 - **Stars:** notes. Size grows with length, and colour comes from the first tag.
 - **Planets:** each note's `##` sections. **Moons:** its `###` sub-sections.
 - **Sub-systems:** a note with a parent orbits its parent's star (set the parent in the note bar, or drag a note onto another in the sidebar). Nesting can go any depth.

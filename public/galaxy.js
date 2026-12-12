@@ -212,21 +212,26 @@
       const K = list.length, maxN = Math.max(1, ...list.map((x) => x[1].length));
       // count every note in the cluster, children included
       const total = (s) => 1 + s.children.reduce((a, c) => a + total(c), 0);
-      this.clusters = list.map(([name, members], i) => {
-        const R = rand(hash(name)), a = (i / K) * TAU + 0.4, ring = Rc * (K > 1 ? 0.62 : 0);
-        const cx = Math.cos(a) * ring, cz = Math.sin(a) * ring, cy = (i % 2 ? 1 : -1) * Rc * 0.32 * (K > 2 ? 1 : 0) + gauss(R) * Rc * 0.08;
-        const sig = Rc * (0.17 + 0.17 * Math.sqrt(members.length / maxN));
+      // Every cluster gets a slice of sky around the black hole sized by how many notes it holds, so
+      // the galaxy always wraps all the way round the hole (one big tag can't pile up on one side).
+      // Notes spread through their slice from just outside the disc to the rim, evenly by area.
+      const all = list.reduce((a, x) => a + x[1].length, 0) || 1;
+      let a = 0.4;
+      this.clusters = list.map(([name, members]) => {
+        const span = TAU * (members.length / all), mid = a + span / 2; a += span;
+        const R = rand(hash(name)), cy = K > 2 ? gauss(R) * Rc * 0.12 : 0;
         for (const s of members) {
           const Q = rand(hash(s.note.id));
-          let x = cx + gauss(Q) * sig, y = cy + gauss(Q) * sig * 0.85, z = cz + gauss(Q) * sig;
-          // star systems keep clear of the black hole: nothing inside its disc, dust and the strongest
-          // lensing. Anything that would land closer is spread out just beyond, keeping its direction.
-          const d = Math.hypot(x, y, z), min = this.holeR * 7 + s.ext;
-          if (d < min) { const k = (min + (d / min) * Rc * 0.14 + Q() * Rc * 0.04) / (d || 1); x *= k; y *= k; z *= k; }
-          s.lx = x; s.lz = z; s.y0 = y; s.orbit = Math.hypot(x, z); s.phase = Math.atan2(z, x);
+          const rin = this.holeR * 4.2 + s.ext, rout = Math.max(rin + Rc * 0.2, Rc * 1.05);
+          const r = Math.sqrt(rin * rin + Q() * (rout * rout - rin * rin));
+          const th = mid + (Q() - 0.5) * span * 0.92 + gauss(Q) * 0.05;
+          s.lx = Math.cos(th) * r; s.lz = Math.sin(th) * r; s.y0 = cy + gauss(Q) * Rc * 0.17;
+          s.orbit = r; s.phase = th;
         }
-        return { name, members, count: members.reduce((a, s) => a + total(s), 0), x: cx, y: cy, z: cz,
-          orbit: Math.hypot(cx, cz), phase: Math.atan2(cz, cx) };
+        // label at the middle of the slice, at the notes' typical distance (centred if it wraps the whole way)
+        let rr = 0, y = 0; for (const s of members) { rr += s.orbit; y += s.y0; }
+        const n = members.length || 1, lr = span > TAU * 0.98 ? 0 : rr / n;
+        return { name, members, count: members.reduce((q, s) => q + total(s), 0), x: Math.cos(mid) * lr, y: y / n, z: Math.sin(mid) * lr };
       });
       // label sits where the cluster's notes actually are
       for (const cl of this.clusters) {
