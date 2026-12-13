@@ -245,8 +245,8 @@ async function api(req, res, url) {
       if (typeof b.bridge === 'boolean') s.bridge = b.bridge;
       if (typeof b.bridgeWrite === 'boolean') s.bridgeWrite = b.bridgeWrite;
       if (typeof b.autoSum === 'boolean') { s.autoSum = b.autoSum; if (b.autoSum) autosum.kick(); }
-      if (Number.isFinite(b.autoLockMin)) s.autoLockMin = Math.max(1, Math.min(240, Math.round(b.autoLockMin)));
-      v.log('you', 'settings', `bridge=${s.bridge} write=${s.bridgeWrite} autosum=${s.autoSum === true} autolock=${s.autoLockMin}m`);
+      if (Number.isFinite(b.autoLockMin)) s.autoLockMin = b.autoLockMin === 0 ? 0 : Math.max(1, Math.min(240, Math.round(b.autoLockMin))); // 0 = never
+      v.log('you', 'settings', `bridge=${s.bridge} write=${s.bridgeWrite} autosum=${s.autoSum === true} autolock=${s.autoLockMin === 0 ? 'never' : s.autoLockMin + 'm'}`);
       v.saveIndex();
       return send(res, 200, { topic: v.index.topic, settings: s });
     } break;
@@ -425,9 +425,11 @@ const server = http.createServer(async (req, res) => {
 const autosum = new AutoSummarizer(vaults, path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'Orrery'));
 
 // Auto-lock idle vaults (UI activity only; Claude bridge traffic never keeps a vault open).
+// autoLockMin 0 = never: the vault stays open until it's locked by hand or Orrery quits.
 setInterval(() => {
   for (const v of vaults.values()) {
-    if (v.unlocked && Date.now() - v.lastActivity > (v.index.settings.autoLockMin || 15) * 60000) v.lock();
+    const m = v.unlocked ? v.index.settings.autoLockMin : null;
+    if (m !== 0 && v.unlocked && Date.now() - v.lastActivity > (m || 15) * 60000) v.lock();
   }
 }, 15000).unref();
 

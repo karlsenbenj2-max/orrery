@@ -787,7 +787,13 @@
   async function openSettings() {
     const s = S.idx.settings, info = await api('GET', '/api/info');
     const topic = h('input', { type: 'text', value: S.idx.topic });
-    const auto = h('input', { type: 'number', min: 1, max: 240, value: s.autoLockMin || 15 });
+    const curLock = s.autoLockMin === 0 ? 0 : (s.autoLockMin || 15), lockOpts = [5, 15, 30, 60, 120, 240];
+    if (curLock && !lockOpts.includes(curLock)) lockOpts.push(curLock);
+    const auto = h('select', {}, ...lockOpts.sort((a, b) => a - b).map((m) => h('option', { value: String(m), text: m < 60 ? m + (m === 1 ? ' minute' : ' minutes') : (m / 60) + (m === 60 ? ' hour' : ' hours') })),
+      h('option', { value: '0', text: 'Never (stays unlocked until you lock it or quit Orrery)' }));
+    auto.value = String(curLock);
+    const autoNote = h('p', { class: 'muted', text: 'Never: anyone who can use this PC while Orrery is open can read this vault. Your notes stay encrypted on disk, and quitting Orrery or Ctrl+L still locks it.' });
+    const showNote = () => { autoNote.hidden = auto.value !== '0'; }; auto.addEventListener('change', showNote); showNote();
     const br = h('input', { type: 'checkbox', class: 'switch' }); br.checked = !!s.bridge;
     const bw = h('input', { type: 'checkbox', class: 'switch' }); bw.checked = !!s.bridgeWrite;
     const as = h('input', { type: 'checkbox', class: 'switch' }); as.checked = s.autoSum === true;
@@ -841,7 +847,7 @@
     dialog('Settings', [
       h('h3', { text: 'Vault' }),
       h('label', {}, 'Topic (the black hole: also the core note’s title)', topic),
-      h('label', {}, 'Auto-lock after idle (minutes)', auto),
+      h('label', {}, 'Auto-lock when idle for', auto), autoNote,
       h('label', {}, 'Privacy shield when window loses focus', shield),
       h('label', {}, 'Save power in the background: slow the galaxy to 15 fps while Orrery isn\'t the active window', bgf),
       h('h3', { text: 'Claude bridge' }),
